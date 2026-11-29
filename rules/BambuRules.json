@@ -1,7 +1,7 @@
 {
   "meta": {
     "name": "Bambu Smart Tuner 规则库",
-    "version": "1.2",
+    "version": "1.3",
     "updated": "2026-11-26",
     "author": "Bambu Smart Tuner",
     "note": "本文件是纯数据，改完保存后回到程序点「重新加载规则库」即生效，不需要改代码。所有键名必须存在于 core/schema.py 的参数表中，否则会被忽略并在日志里报警。",
@@ -2764,6 +2764,8 @@
     "howto": "新增形状原型：先在 core/shape_rules.py 的 PROTOS 里加一行，再在这里加同名节点。改数值直接改本文件即可，不用改代码。"
   },
   "support_policy": {
+    "min_overhang_area_mm2": 300.0,
+    "bridge_need_mm": 30.0,
     "overhang_ratio_enabled": 0.06,
     "overhang_ratio_critical": 0.18,
     "overhang_ratio_dense": 0.35,
@@ -2801,9 +2803,11 @@
     "branch_wall_count_normal": 1
   },
   "support_policy_meta": {
-    "desc": "支撑策略的判定阈值。支撑参数由模型几何（悬垂占比/高度/贴板情况）推出。",
-    "howto": "改这里的阈值就能改变支撑触发与密度，不用改代码。",
+    "desc": "支撑策略的判定阈值。支撑参数由模型几何（上部悬垂绝对面积 / 最长桥接跨度 / 悬垂占比）推出。",
+    "howto": "改这里的阈值就能改变支撑触发与密度，不用改代码。v1.3 起「要不要托」以 min_overhang_area_mm2 与 bridge_need_mm 为主判据，overhang_ratio_enabled 只在大件上兜底。",
     "keys": [
+      "min_overhang_area_mm2",
+      "bridge_need_mm",
       "angle_draft_deg",
       "angle_loose_deg",
       "angle_normal_deg",

@@ -54,6 +54,13 @@ from . import model_analysis
 #: 内置兜底阈值（规则库 support_policy 节点可覆盖）
 BUILTIN_POLICY: dict = {
     "overhang_ratio_enabled": 0.06,     # 悬垂面占比超过这个比例就开支撑
+    # v1.3：比例单独一项太容易误判。一块 200 mm 高的零件，光侧面就有
+    # 几千 mm² 的悬垂面，但那些面往往是 45° 以内、自己就能打出来；
+    # 占比一门心思算下来动辄 8~15% → 6% 门槛一过就硬加支撑。
+    # 所以真正决定「要不要托」的是**绝对面积**和**最长桥接跨度**：
+    # 小于 300 mm² 的悬垂、30 mm 以内的桥接，拓竹基本能自己扛过去。
+    "min_overhang_area_mm2": 300.0,     # 上部悬垂绝对面积门槛（mm²）
+    "bridge_need_mm": 30.0,             # 最长桥接跨度超过这个值就必须托
     "overhang_ratio_critical": 0.18,    # 超过这个比例算"大悬垂"，支撑要加密
     "overhang_ratio_dense": 0.35,      # 超过这个比例支撑要很密
     "height_tall_mm": 90.0,            # 高度超过这个值支撑要更结实
@@ -300,6 +307,16 @@ def decide(profile: model_analysis.ModelProfile, *,
     max_z = max(o.max_z for o in profile.objects)
     on_plate = min_z < 0.6          # 有对象基本贴在平台上
 
+    # v1.3：除了比例，还要看「到底有多少平方毫米要托」。
+    # 上部悬垂（模型高度 60% 以上那段的悬垂面）才是真正需要支撑托住的；
+    # 贴着床的底面、下部外扩面基本是踩在板上的，不用托。
+    overhang_area = sum(max(float(getattr(o, "overhang_area", 0.0) or 0.0), 0.0)
+                        for o in profile.objects)
+    hi_area = sum(max(float(getattr(o, "overhang_hi_area", 0.0) or 0.0), 0.0)
+                  for o in profile.objects)
+    area_need = hi_area if hi_area > 1e-6 else overhang_area
+    bridge_span = float(getattr(profile, "max_bridge_span", 0.0) or 0.0)
+
     # ---- 1）要不要支撑
     # 判定角只影响「要不要开支撑」这一步的敏感度；
     # 最终写进工程的 support_threshold_angle 在第 4 步单独取舍。
@@ -327,20 +344,40 @@ def decide(profile: model_analysis.ModelProfile, *,
         reasons.append(f"按 {judge_angle:g}° 判定，悬垂面占比门槛为 {ratio_enabled*100:.0f}%"
                        f"（几何基准 {base_ratio*100:.0f}%）。")
 
-    enable = overhang_ratio >= ratio_enabled
+    # v1.3：三档判据取「或」——面积、桥接跨度、占比，任一条过线才算真需要托。
+    # 面积/跨度是主判据（拓竹自己扛得住小面积悬垂和 30 mm 以内的桥），
+    # 占比只在大件上兜底（大件全局悬垂多，容易整体塌）。
+    min_area = float(p["min_overhang_area_mm2"])
+    bridge_need = float(p["bridge_need_mm"])
+    need_area = area_need >= min_area
+    need_bridge = bridge_span >= bridge_need
+    need_ratio = overhang_ratio >= ratio_enabled
+    enable = bool(need_area or need_bridge or need_ratio)
+
+    geo_line = (f"上部悬垂 {area_need:.0f} mm²（门槛 {min_area:.0f}）"
+                f"、最长桥接 {bridge_span:.0f} mm（门槛 {bridge_need:.0f}）"
+                f"、悬垂占比 {overhang_ratio*100:.0f}%（门槛 {ratio_enabled*100:.0f}%）")
+
+    # 用户在工程里明确关着支撑 → 一律不擅自打开。
+    # v1.2 最招骂的一处就是这里：模型本来不用支撑能打出来，工具反过来给它加上。
+    if user_enable is False:
+        if enable:
+            reasons.append(f"你工程里关着支撑，我按你的设置保持关闭（{geo_line}，"
+                           "理论上要托；塌了再把下拉选回「自动」或手动刷支撑）。")
+        else:
+            reasons.append(f"你工程里关着支撑，几何上也不需要（{geo_line}），保持关闭。")
+        return SupportDecision(False, {}, reasons)
+
     if enable:
-        reasons.append(
-            f"模型悬垂面占 {overhang_ratio*100:.0f}%"
-            f"（阈值 {ratio_enabled*100:.0f}%），需要支撑。")
+        why = "上部悬垂面积超过门槛" if need_area else (
+            "桥接跨度过长" if need_bridge else "悬垂占比偏高")
+        reasons.append(f"需要支撑：{why}。{geo_line}。")
     else:
-        reasons.append(
-            f"模型悬垂面仅 {overhang_ratio*100:.0f}%，"
-            f"低于 {ratio_enabled*100:.0f}%，不建议加支撑。")
+        reasons.append(f"不需要支撑：{geo_line}，都在能自己打出来的范围内。")
         # 明确不支撑：只把 enable_support 关掉，其余保持工程原值
         # 但用户自己在工程里开着支撑 → 不静默翻掉，只说明。
         if user_enable is True:
-            reasons.append("几何上悬垂很少，不需要支撑，"
-                           "但你工程里开着，已保留原设置。")
+            reasons.append("几何上不需要支撑，但你工程里开着，已保留原设置。")
             return SupportDecision(False, {}, reasons)
         ops["enable_support"] = {"set": False}
         return SupportDecision(False, ops, reasons)

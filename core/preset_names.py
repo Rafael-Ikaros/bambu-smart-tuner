@@ -32,7 +32,8 @@ import json
 import os
 from typing import Any
 
-__all__ = ["index", "compatible", "compat_of", "remap", "nozzle_of", "machine_settings_id"]
+__all__ = ["index", "compatible", "compat_of", "remap", "nozzle_of", "machine_settings_id",
+           "is_user_preset", "user_presets", "user_preset_dirs"]
 
 _CACHE_NAME = "preset_names.json"
 
@@ -90,6 +91,67 @@ def _scan(root: str, kind: str) -> list:
             "nozzle": str(cfg.get("nozzle_diameter") or ""),
         })
     return out
+
+
+def user_preset_dirs(kind: str = "filament") -> list[str]:
+    """本机 Studio 的**用户自建**预设目录（`%APPDATA%\\BambuStudio\\user\\*\\filament`）。"""
+    base = os.path.join(os.environ.get("APPDATA") or os.path.expanduser("~"),
+                        "BambuStudio", "user")
+    if not os.path.isdir(base):
+        return []
+    out = []
+    try:
+        for user in os.listdir(base):
+            folder = os.path.join(base, user, kind)
+            if os.path.isdir(folder):
+                out.append(folder)
+    except OSError:
+        return []
+    return out
+
+
+def user_presets(kind: str = "filament") -> dict[str, dict]:
+    """{名字: {inherits, flow}}，来自用户自建目录。（不做磁盘缓存，量很小）"""
+    out: dict[str, dict] = {}
+    for folder in user_preset_dirs(kind):
+        try:
+            names = os.listdir(folder)
+        except OSError:
+            continue
+        for fname in names:
+            if not fname.endswith(".json"):
+                continue
+            path = os.path.join(folder, fname)
+            try:
+                with open(path, "r", encoding="utf-8") as fh:
+                    cfg = json.load(fh)
+            except Exception:
+                continue
+            if not isinstance(cfg, dict):
+                continue
+            name = str(cfg.get("name") or fname[:-5]).strip()
+            if not name:
+                continue
+            out[name] = {
+                "inherits": str(cfg.get("inherits") or ""),
+                "flow": cfg.get("filament_flow_ratio"),
+                "type": str(cfg.get("filament_type") or ""),
+            }
+    return out
+
+
+def is_user_preset(name: str, kind: str = "filament") -> bool:
+    """这个名字是不是用户自己在 Studio 里建的那条预设。
+
+    v1.3 的用处：机型同步原本会把工程里的耗材名 remap 成「这台机器认的系统预设名」，
+    但用户自建料（如「多彩屋petg」，流量比 0.95）一旦被改名，Studio 就按系统预设
+    取值 —— 用户看到的正是「保存后自己选的是通用耗材，流量比也不对了」。
+    所以自建料一律不 remap、不改名。
+    """
+    key = str(name or "").strip()
+    if not key:
+        return False
+    return key in user_presets(kind)
 
 
 def index(root: str = "") -> dict:

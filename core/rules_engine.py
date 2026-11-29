@@ -782,7 +782,9 @@ class RulesEngine:
             except Exception as exc:
                 warnings.append(f"支撑开关的几何判断失败（已保留原设置）：{exc}")
 
-        if model_profile is not None:
+        # 支撑关着的时候不再算密度/间隙/形态：这些键写进去也是死的，
+        # 只会让「写入核对」里多出一堆用户看不懂的行。
+        if model_profile is not None and support_model._truthy(values.get("enable_support")):
             try:
                 def _as_num(v, default=None):
                     try:

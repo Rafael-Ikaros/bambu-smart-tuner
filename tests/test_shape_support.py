@@ -52,7 +52,7 @@ def _light_profile() -> model_analysis.ModelProfile:
     """造一份悬垂很少的画像（扁平板）。"""
     light = model_analysis.ObjectProfile(
         oid="1", index=0, size_x=160, size_y=120, size_z=8,
-        min_z=0, max_z=8, volume=153_600, surface=52_000, overhang_area=1_000)
+        min_z=0, max_z=8, volume=153_600, surface=52_000, overhang_area=180)
     return model_analysis.ModelProfile(
         objects=[light], triangles=12, size_x=160, size_y=120, size_z=8,
         volume=light.volume, surface=light.surface,
@@ -180,8 +180,11 @@ class TestUserThresholdAngle(unittest.TestCase):
         self.assertFalse(any("你把判定角设为" in r for r in decision.reasons))
 
     def test_smaller_user_angle_makes_support_more_likely(self):
-        """用户角更小 → 触发门槛更低 → 更容易判定为需要支撑。"""
-        # 悬垂占比 4.5%：落在默认门槛 6% 与更敏感门槛 3% 之间
+        """用户角更小 → 占比门槛更低 → 更容易判定为需要支撑。"""
+        # 悬垂占比 4.5%：落在默认门槛 6% 与更敏感门槛 3% 之间。
+        # v1.3 起「要不要托」还要过面积/桥接两关，这里把这两关抬到不可能触发，
+        # 单独验占比这一档的角度缩放逻辑。
+        only_ratio = {"min_overhang_area_mm2": 1e9, "bridge_need_mm": 1e9}
         obj = model_analysis.ObjectProfile(
             oid="1", index=0, size_x=50, size_y=50, size_z=40,
             min_z=0, max_z=40, volume=100_000, surface=20_000, overhang_area=900)
@@ -189,10 +192,10 @@ class TestUserThresholdAngle(unittest.TestCase):
             objects=[obj], triangles=12, size_x=50, size_y=50, size_z=40,
             volume=obj.volume, surface=obj.surface,
             overhang_area=obj.overhang_area, footprint=2_500)
-        base = support_plan.decide(profile, mode="balanced")
+        base = support_plan.decide(profile, mode="balanced", policy=only_ratio)
         self.assertFalse(base.enable, "默认判定角下应当不触发支撑")
         self.assertEqual(base.ops.get("enable_support"), {"set": False})
-        decision = support_plan.decide(profile, mode="balanced",
+        decision = support_plan.decide(profile, mode="balanced", policy=only_ratio,
                                        user_threshold_angle=20.0)
         self.assertTrue(decision.enable, "用户角更敏感时应当触发支撑")
         self.assertNotIn("enable_support", decision.ops)
@@ -212,11 +215,29 @@ class TestUserEnableSupport(unittest.TestCase):
         self.assertTrue(any("已保留原设置" in r for r in decision.reasons),
                         decision.reasons)
 
-    def test_user_disabled_support_still_writes_false(self):
-        """用户本来就是关的 → 照常写 enable_support=False。"""
+    def test_user_disabled_support_is_never_turned_on(self):
+        """用户关着支撑 → 一个 op 都不写（v1.2 会按几何硬打开，这是最招骂的一处）。"""
         profile = _light_profile()
         decision = support_plan.decide(profile, mode="balanced",
                                        user_enable_support=False)
+        self.assertFalse(decision.enable)
+        self.assertNotIn("enable_support", decision.ops)
+        self.assertTrue(any("保持关闭" in r for r in decision.reasons),
+                        decision.reasons)
+
+    def test_user_disabled_wins_even_when_geometry_wants_support(self):
+        """几何说该托、但用户关着 → 仍然不擅自打开，只写说明。"""
+        decision = support_plan.decide(_heavy_profile(), mode="balanced",
+                                       user_enable_support=False)
+        self.assertFalse(decision.enable)
+        self.assertNotIn("enable_support", decision.ops)
+        self.assertTrue(any("保持关闭" in r for r in decision.reasons),
+                        decision.reasons)
+
+    def test_small_overhang_area_needs_no_support(self):
+        """上部悬垂面积低于 300 mm² 且桥接很短 → 不加支撑。"""
+        decision = support_plan.decide(_light_profile(), mode="balanced")
+        self.assertFalse(decision.enable)
         self.assertEqual(decision.ops.get("enable_support"), {"set": False})
 
     def test_unknown_user_value_uses_geometry_conclusion(self):

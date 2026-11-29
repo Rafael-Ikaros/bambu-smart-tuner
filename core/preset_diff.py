@@ -132,6 +132,27 @@ _MACHINE_KEYS = frozenset({
 })
 
 
+#: 用户自己那条耗材的「身份键」：只要工程里存在，就一定声明进耗材槽。
+#:
+#: 为什么必须钉住（v1.3 社区反馈）：
+#:   用户在 Studio 里自建过耗材（例如「多彩屋petg」，流量比 0.95），
+#:   工程里 filament_settings_id 写的就是这个名字。但这个名字**只存在于本机
+#:   用户预设目录**，官方 BBL 目录里没有——换台机器、或者 Studio 解析不到该
+#:   用户预设时，就会退到 default_filament_profile（通用 PLA）去取值，
+#:   于是「耗材流量比和我的耗材流量不一样」。
+#: 把这几项钉进 different_settings_to_system[1]，Studio 就按工程里的值走，
+#: 不再回落到任何预设。
+FILAMENT_PIN_KEYS = (
+    "filament_type",
+    "filament_flow_ratio",
+    "filament_max_volumetric_speed",
+    "filament_density",
+    "filament_cost",
+    "nozzle_temperature_range_low",
+    "nozzle_temperature_range_high",
+)
+
+
 def _scope_of(key: str) -> str:
     try:
         from .scope_data import SCOPE
@@ -281,7 +302,8 @@ def apply_to_project(project, *, also: list[str] | None = None) -> str:
                 f_name = txt.strip('[]"\' ')
         else:
             f_name = txt
-    f_keys = sorted(set(buckets["filament"]) | set(_declared(f_name, settings, "filament")))
+    f_keys = sorted(set(buckets["filament"]) | set(_declared(f_name, settings, "filament"))
+                    | {k for k in FILAMENT_PIN_KEYS if k in settings})
 
     # 机器槽：只有非结构性键进得来（split_by_scope 已过滤）
     m_name = str(settings.get("printer_settings_id") or "")

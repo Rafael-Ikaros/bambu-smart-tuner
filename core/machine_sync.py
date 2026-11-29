@@ -249,11 +249,17 @@ def plan(rules: dict, printer_key: str, *, nozzle: float = 0.4,
     # Studio 切片前先校验「预设的 compatible_printers 里有没有这台机器」，
     # 不匹配就报 `process not compatible with printer`，一张图都不出。
     psid_new = out.ops.get("printer_settings_id") or f"{label} {noz_txt} nozzle"
+    cur_fil = _first_str(cur.get("filament_settings_id"))
+    fil_user = False
     try:
         from . import preset_names
         proc_new = preset_names.remap(cur.get("print_settings_id"), psid_new, "process")
-        fil_new = preset_names.remap(_first_str(cur.get("filament_settings_id")),
-                                     psid_new, "filament", strict=True)
+        # 用户自己在 Studio 里建的耗材预设（名字只存在于本机 user 目录）不能走 remap：
+        # 一改名，Studio 就按系统预设取流量比/温度，用户看到的就是
+        # 「保存后变成通用耗材，流量比也不对了」。
+        fil_user = preset_names.is_user_preset(cur_fil, "filament")
+        fil_new = None if fil_user else preset_names.remap(
+            cur_fil, psid_new, "filament", strict=True)
         compat = preset_names.compat_of(proc_new) if proc_new else []
     except Exception:                              # noqa: BLE001 - 没装 Studio 就不换
         proc_new = fil_new = None
@@ -277,6 +283,22 @@ def plan(rules: dict, printer_key: str, *, nozzle: float = 0.4,
             out.ops["default_filament_profile"] = json.dumps([fil_new] * cnt, ensure_ascii=False)
         out.notes.append(
             f"机型同步：耗材预设名换成「{fil_new}」（同一段耗材，这台机器认的那个名字）。")
+    elif fil_user:
+        out.notes.append(
+            f"耗材预设「{cur_fil}」是你自己在 Studio 里建的，保持原名不动"
+            "（改名会被系统预设的流量比、温度盖掉）。")
+        try:
+            from . import preset_names
+            parent = (preset_names.user_presets("filament").get(cur_fil) or {}).get("inherits", "")
+            parent_compat = preset_names.compat_of(parent) if parent else []
+            if parent_compat and psid_new not in parent_compat:
+                out.warnings.append(
+                    f"耗材「{cur_fil}」继承自「{parent}」，而它不认这台机器"
+                    f"（{psid_new}）。切片时 Studio 可能报耗材不兼容："
+                    "在 Studio 里把这条耗材的「兼容机型」勾上这台，或复制一条继承自"
+                    f"{label} 的耗材再改。")
+        except Exception:                          # noqa: BLE001 - 只是提示
+            pass
     elif _first_str(cur.get("filament_settings_id")):
         out.warnings.append(
             "机型同步：没在这台机器上找到对应的耗材预设，耗材名保持原样。"

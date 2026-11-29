@@ -18,12 +18,42 @@
 
 ---
 
+### v1.3（2026-11-29）— 三条试用反馈：支撑少开、耗材别被换掉、界面不那么理工男
+
+**1. 支撑：能不加就不加**
+
+以前只看「悬垂面积占比 ≥ 6%」就开支撑，而且**开的时候根本不看你在工程里关没关**。现在：
+
+| 判据 | 门槛 | 说明 |
+|---|---|---|
+| 上部悬垂面积 | 300 mm² | 只看模型上半部分（下 40% 靠热床自己站着） |
+| 最长桥接跨度 | 30 mm | 没有支撑就会掉丝的那种跨度 |
+| 悬垂占比 | 按模式（6% 起） | 只作超大件的兜底 |
+
+三项都不超 → 判「不需要支撑」，一个支撑参数都不写。
+你在 Studio 里把支撑关掉了 → 这一档**一律不打开**，只在日志里提一句「几何上有悬垂，塌了把下拉选回自动」。
+
+下拉也改成人话：`自动（悬垂少就不加）` / `一定要加` / `一定不加`，底下那行会写清当前这档到底看什么、你工程里现在是开还是关。
+
+**2. 耗材：保存后不再变成「通用耗材」**
+
+- 你在 Studio 里自建的耗材（例如「多彩屋petg」）**保持原名不动**，换机型时也不会被系统预设名替换；
+- `filament_flow_ratio`、`filament_max_volumetric_speed`、`filament_type`、喷嘴温度上下限等**身份键一起写进 `different_settings_to_system` 的耗材槽**——不声明这些，Studio 打开时按预设回填，你手调的流量比就白调了。
+
+实测（本机真件）：优化后 `filament_settings_id = ["多彩屋petg"]`、`filament_flow_ratio = ["0.95","0.95","0.95"]` 保留，耗材槽声明里含 `filament_flow_ratio`。
+
+**3. 界面：三步走**
+
+顶部一句「这是什么」+ 三个胶囊 `① 打开 3mf` `② 核对机器与耗材` `③ 保存新 3mf`；卡片标题全部改成人话；底色、圆角、字号、按钮层级重做一遍（只有「开始优化」是实心蓝）；结论卡高度改成按文字实际需要自动撑开，字号放大也不会截掉最后一行。
+
+---
+
 **一句话说明**：你把 3mf 丢进来，选好机型/耗材/喷嘴，点一次优化，
 程序算好一整套参数并另存一份新 3mf —— 拿回 Bambu Studio 直接切片就行。
 界面最上面那张「结论卡」直接告诉你**这次调完的结果**（哪里变快、哪里更好看、
 哪里更不容易翘边），下面那堆参数表只是给想深挖的人看的。
 
-**写入范围（v1.2 起）**：工艺页（速度/加速度/层高/线宽/支撑/接缝）
+**写入范围（v1.2 起，v1.3 扩展耗材身份键声明）**：工艺页（速度/加速度/层高/线宽/支撑/接缝）
 ＋ 热床温度与风扇（耗材页）＋ 机器页（机型/板面尺寸/机器上限）。
 其余耗材页参数（压力提前、回抽、流量、AMS 槽位）仍然只读不改，
 只读取它们的真实值来约束工艺参数。
@@ -1361,32 +1391,22 @@ dist\assets\donate.png      ← 换这张图即可（建议正方形或 4:5，�
 ## 8. 测试
 
 ```bash
-python -m pytest tests/ -q          # 131 项 + 66 subtests
+python -m pytest tests/ -q --ignore=tests/test_ui_flow.py   # 主套件：365 passed, 2 skipped, 224 subtests
+python -m pytest tests/test_ui_flow.py -q                    # 界面级：29 passed（离屏跑真窗口，含保存后重读）
 python tools/_smoke_ui.py            # 离屏跑完整 UI 并截图
 python tools/audit_coverage.py       # 参数覆盖审计（真实工程 + 官方预设做差集）
-python tools/_coverage_process.py    # 切片工艺页参数的规则覆盖统计
-python tools/verify_real_project.py  # 真实工程写回逐键回读校验
+python tools/verify_real_project.py  # 真实工程写回逐键回读校验（用 BST_PROJECT 指定工程）
 ```
 
-测试分四个文件：
+| 文件组 | 覆盖 |
+| --- | --- |
+| `tests/test_core.py` / `test_features.py` / `test_layers.py` | 规则库自检 / 识别 / 优化 / 3mf 读写 / 归属闸门 / 几何规则 |
+| `tests/test_shape_support.py` / `test_adhesion_support.py` | 悬垂面积与桥接判据（v1.3 的 300 mm²、30 mm）、用户关支撑永不被打开 |
+| `tests/test_slice_check.py` / `test_slice_compat.py` | gcode `CONFIG_BLOCK` 解析、三态核对、换机型/换喷嘴/螺旋模式的切片兼容 |
+| `tests/test_v12_features.py` / `test_choices.py` | 热床×板×室温、风扇强弱、熨烫、接缝、耗材页三档、特殊模式 |
+| `tests/test_ui_flow.py` | 真窗口：选机型后机器页、值能重开、布局不重叠、结论卡、耗材身份与流量比保留 |
 
-| 文件 | 项数 | 覆盖 |
-| --- | --- | --- |
-| `tests/test_core.py` | 30 | 规则库自检 / 格式化 / 识别 / 优化 / 3mf 读写 / 报告 |
-| `tests/test_features.py` | 21 | 自定义耗材同步 / 模型形状 / 时长上限 |
-| `tests/test_layers.py` | 51 | 归属闸门 / 分层纯净度 / 几何规则 / 支撑决策 / 真机读取 |
-| `tests/test_shape_support.py` | 25 | 异型合并 / 用户判定角 / 保留用户支撑开关 / 无模型不判 |
-
-**当前 131 项全部通过。**
-
-真实工程验证（594 键的 P2S + PETG）：
-
-```
-balanced  写入 25 项｜只读拦截 88 项｜越界写入 0｜类型变化 0｜数组长度变化 0
-strength  写入 37 项｜越界写入 0｜类型变化 0
-quality   写入 44 项｜越界写入 0｜类型变化 0
-改动全部落在 process 归属
-```
+**当前 394 项通过（主套件 365 + 界面级 29），2 skipped，224 subtests。**
 
 ---
 

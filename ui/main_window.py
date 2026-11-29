@@ -145,7 +145,10 @@ class MainWindow(QMainWindow):
         self.last_timecap: dict | None = None
         self.hw: hardware.HardwareInfo | None = None
 
-        self.setWindowTitle("Bambu Smart Tuner — 拓竹 3mf 智能调参")
+        _ver = str((self.rules.get("meta") or {}).get("version") or "").strip()
+        self.setWindowTitle("Bambu Smart Tuner"
+                            + (f" {_ver}" if _ver else "")
+                            + " — 拓竹 3mf 智能调参")
         self.resize(1440, 960)
         self.setMinimumSize(1180, 720)
         self.setAcceptDrops(True)
@@ -180,11 +183,41 @@ class MainWindow(QMainWindow):
 
     # ================================================================ UI 搭建
 
+    def _build_header(self) -> QWidget:
+        """顶部一条：左边说清这是什么，右边三步路标。"""
+        head = QWidget()
+        h = QHBoxLayout(head)
+        h.setContentsMargins(4, 0, 4, 0)
+        h.setSpacing(10)
+
+        col = QVBoxLayout()
+        col.setContentsMargins(0, 0, 0, 0)
+        col.setSpacing(2)
+        title = QLabel("Bambu Smart Tuner")
+        title.setObjectName("h1")
+        sub = QLabel("按你的模型、机器、耗材把切片参数重算一遍，另存成新的 3mf —— 原文件不动。")
+        sub.setObjectName("sub")
+        sub.setWordWrap(True)
+        col.addWidget(title)
+        col.addWidget(sub)
+        h.addLayout(col, 1)
+
+        steps = QHBoxLayout()
+        steps.setContentsMargins(0, 0, 0, 0)
+        steps.setSpacing(6)
+        for text in ("① 打开 3mf", "② 核对机器与耗材", "③ 保存新 3mf"):
+            chip = QLabel(text)
+            chip.setObjectName("step")
+            steps.addWidget(chip)
+        h.addLayout(steps)
+        return head
+
     def _build_work_tab(self) -> QWidget:
         w = QWidget()
         root = QVBoxLayout(w)
-        root.setContentsMargins(10, 10, 10, 10)
-        root.setSpacing(8)
+        root.setContentsMargins(16, 12, 16, 14)
+        root.setSpacing(10)
+        root.addWidget(self._build_header())
 
         # 上下可拖：上半是「工程 / 识别 / 模式」，下半是「对比表 + 日志」。
         # 以前全塞在一个纵向布局里，表格只能分到很矮的一条。
@@ -193,14 +226,14 @@ class MainWindow(QMainWindow):
         top = QWidget()
         root_top = QVBoxLayout(top)
         root_top.setContentsMargins(0, 0, 0, 0)
-        root_top.setSpacing(8)
+        root_top.setSpacing(10)
         bottom = QWidget()
         root_bot = QVBoxLayout(bottom)
         root_bot.setContentsMargins(0, 0, 0, 0)
         root_bot.setSpacing(6)
 
         # ---- ① 文件加载区
-        box_file = QGroupBox("① 工程文件")
+        box_file = QGroupBox("① 打开工程文件")
         g = QGridLayout(box_file)
         g.setHorizontalSpacing(8)
         g.setVerticalSpacing(6)
@@ -242,7 +275,7 @@ class MainWindow(QMainWindow):
         root_top.addWidget(box_file)
 
         # ---- ② 识别面板
-        box_det = QGroupBox("② 识别结果（自动识别，可手动修正）")
+        box_det = QGroupBox("② 机器与耗材 · 已自动识别，可以改")
         d = QGridLayout(box_det)
         d.setHorizontalSpacing(8)
         d.setVerticalSpacing(6)
@@ -493,7 +526,7 @@ class MainWindow(QMainWindow):
         root_top.addWidget(box_det)
 
         # ---- ③ 模式选择
-        box_mode = QGroupBox("③ 优化模式")
+        box_mode = QGroupBox("③ 想怎么优化")
         m = QVBoxLayout(box_mode)
         row1 = QHBoxLayout()
         self.mode_group = QButtonGroup(self)
@@ -520,17 +553,17 @@ class MainWindow(QMainWindow):
         lbl_sup = QLabel("支撑")
         row1.addWidget(lbl_sup)
         self.cmb_support = QComboBox()
-        self.cmb_support.addItem("自动（按模型判断）", "auto")
-        self.cmb_support.addItem("强制开启", "on")
-        self.cmb_support.addItem("强制关闭", "off")
+        self.cmb_support.addItem("自动（悬垂少就不加）", "auto")
+        self.cmb_support.addItem("一定要加", "on")
+        self.cmb_support.addItem("一定不加", "off")
         self.cmb_support.setToolTip(
-            "自动：模型有悬垂就开，并按悬垂面积算密度/间隙/形态；\n"
+            "自动：只看三件事 —— 上部悬垂面积 > 300 mm²、最长桥接 > 30 mm、悬垂占比超阈值；三项都不超就不加，你工程里本来关着支撑时也不会替你打开；\n"
             "       开启时会在日志里提醒你去 Studio 核对支撑落点。\n"
-            "强制开启：即使判定为不需要支撑也开（适合你手动刷过支撑拦截器的件）。\n"
-            "强制关闭：任何情况都不写支撑参数（悬垂塌陷风险自负）。\n"
+            "一定要加：即使判定为不需要支撑也开（适合你手动刷过支撑拦截器的件）。\n"
+            "一定不加：一个支撑参数都不写。\n"
             "注意：支撑**落在哪里**只能你在 Bambu Studio 里判断，本程序只调参数。")
-        self.cmb_support.setFixedWidth(150)
-        self.cmb_support.currentIndexChanged.connect(lambda *_: self._reoptimize())
+        self.cmb_support.setFixedWidth(200)
+        self.cmb_support.currentIndexChanged.connect(self._on_support_changed)
         row1.addWidget(self.cmb_support)
         m.addLayout(row1)
 
@@ -541,6 +574,12 @@ class MainWindow(QMainWindow):
         row2.addWidget(self.lbl_mode_hint, 1)
         m.addLayout(row2)
 
+        # 支撑档位一句话解释：否则「自动」到底什么时候开，用户只能猜
+        self.lbl_support_hint = QLabel(self._support_hint_text("auto"))
+        self.lbl_support_hint.setObjectName("muted")
+        self.lbl_support_hint.setWordWrap(True)
+        m.addWidget(self.lbl_support_hint)
+
         self.radios["balanced"].setChecked(True)
         self.mode_group.idToggled.connect(self._on_mode_toggled)
 
@@ -548,7 +587,7 @@ class MainWindow(QMainWindow):
 
         # 结论卡：用户最想知道「这样调整后的结果」，不看参数值。
         # 固定在下方页签区最上面（不随 ①②③ 一起滚走），一眼就能看到。
-        self.brief_box = QGroupBox("结论：这样调整之后会变成什么样")
+        self.brief_box = QGroupBox("优化完会是什么样（人话版）")
         bl = QVBoxLayout(self.brief_box)
         bl.setContentsMargins(8, 4, 8, 6)
         self.lbl_brief = QLabel("优化后会显示成一段人话结论：整体是不是更快/更结实、表面与附着变化、热床与风速、支撑好不好拆。")
@@ -557,9 +596,9 @@ class MainWindow(QMainWindow):
         self.lbl_brief.setTextFormat(Qt.TextFormat.RichText)
         # 固定高度而不是「最多这么高」：否则一换机型、结论多两行，
         # 底下的 QTabWidget 会把这条挤到只剩一行，用户以为内容丢了。
-        self.lbl_brief.setFixedHeight(196)
+        self.lbl_brief.setFixedHeight(212)
         bl.addWidget(self.lbl_brief)
-        self.brief_box.setFixedHeight(226)
+        self.brief_box.setFixedHeight(244)
 
         # ---- ⑥ 操作按钮
         bar = QHBoxLayout()
@@ -567,10 +606,13 @@ class MainWindow(QMainWindow):
         self.btn_run.setObjectName("primary")
         self.btn_run.clicked.connect(self.on_optimize_clicked)
         self.btn_report = QPushButton("导出报告")
+        self.btn_report.setObjectName("soft")
         self.btn_report.clicked.connect(self.on_export_report)
         self.btn_save = QPushButton("保存为 3mf")
+        self.btn_save.setObjectName("soft")
         self.btn_save.clicked.connect(self.on_save_3mf)
         self.btn_open_dir = QPushButton("打开输出目录")
+        self.btn_open_dir.setObjectName("soft")
         self.btn_open_dir.clicked.connect(self.on_open_output_dir)
         for b in (self.btn_report, self.btn_save, self.btn_open_dir):
             b.setEnabled(False)
@@ -1205,6 +1247,23 @@ class MainWindow(QMainWindow):
         html_parts = [f"<b>{html.escape(head)}</b>"]
         html_parts += [f"· {html.escape(x)}" for x in rest]
         self.lbl_brief.setText("<br>".join(html_parts))
+        self._fit_brief()
+
+    def _fit_brief(self) -> None:
+        """按当前文字实际需要的高度固定结论卡：既不被下面的表格挤扁，也不截断最后一行。"""
+        if not hasattr(self, "lbl_brief"):
+            return
+        try:
+            width = self.lbl_brief.width() or 1000
+            need = self.lbl_brief.heightForWidth(width)
+            if need <= 0:
+                need = self.lbl_brief.sizeHint().height()
+            need = max(150, min(420, need + 10))
+            if abs(need - self.lbl_brief.height()) >= 4:
+                self.lbl_brief.setFixedHeight(need)
+                self.brief_box.setFixedHeight(need + 32)
+        except Exception:
+            pass
 
     def _render_derivations(self, res=None) -> None:
         """把「按模型实测尺寸推导」的每一条填进表格。"""
@@ -1642,6 +1701,33 @@ class MainWindow(QMainWindow):
         else:
             tail = f"时长预算：最多慢 {float(budget):g}%（超出会按代价最小的顺序自动回退）"
         return f"{text}\n{tail}"
+
+    def _support_choice(self) -> str:
+        return str(self.cmb_support.currentData() or "auto")
+
+    def _support_hint_text(self, value: str) -> str:
+        """支撑档位的人话解释（v1.3：默认少开，且尊重工程里已经关掉的支撑）。"""
+        eng = ""
+        try:
+            raw = self.project.get("enable_support") if self.project else None
+            if raw is not None:
+                on = str(raw).strip().strip('"').lower() in ("1", "true", "on", "yes")
+                eng = "· 你这个工程里支撑现在是「%s」" % ("开" if on else "关")
+        except Exception:
+            eng = ""
+        if value == "on":
+            return "一定要加：判定不需要也照加，适合你手动刷过拦截器、或支撑只落在一小块上的件。" + eng
+        if value == "off":
+            return "一定不加：不写任何支撑参数，悬垂处塌了需要你自己接受。" + eng
+        return ("自动：先看上部悬垂面积有没有超过 300 mm²、最长桥接有没有超过 30 mm，"
+                "两项都不超就判「不需要支撑」，占比只在超大件上兜底。" + eng)
+
+    def _on_support_changed(self) -> None:
+        if self._suppress:
+            return
+        if hasattr(self, "lbl_support_hint"):
+            self.lbl_support_hint.setText(self._support_hint_text(self._support_choice()))
+        self._reoptimize()
 
     def _on_mode_toggled(self, btn_id: int, checked: bool) -> None:
         if not checked or self._suppress:

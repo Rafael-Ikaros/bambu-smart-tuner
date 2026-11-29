@@ -381,3 +381,56 @@ class TestBedOptionsFollowMachine(_Base):
         win.cmb_printer.setCurrentIndex(idx)
         self.assertEqual(win.cmb_bed.currentData(), "",
                          "所选板被机型排除时应退回「跟随工程」")
+
+
+class TestSupportRespectsUser(_Base):
+    """v1.3 反馈①：模型不用支撑却被加了支撑。"""
+
+    def test_hint_explains_criteria(self):
+        win = self.make_window()
+        txt = win.lbl_support_hint.text()
+        self.assertIn("300", txt)
+        self.assertIn("30", txt)
+        self.assertEqual(win._support_choice(), "auto")
+
+    def test_off_choice_writes_no_support_keys(self):
+        win = self.make_window()
+        idx = win.cmb_support.findData("off")
+        self.assertGreaterEqual(idx, 0)
+        win.cmb_support.setCurrentIndex(idx)
+        _app.processEvents()
+        vals = win.result.write_values
+        for key in vals:
+            self.assertFalse(key.startswith("support_") or key == "enable_support",
+                             f"选「一定不加」却写了支撑键 {key}")
+
+    def test_project_off_is_not_turned_on(self):
+        """工程里 enable_support=0 时，自动档也不许把它打开。"""
+        win = self.make_window()
+        raw = win.project.get("enable_support")
+        if str(raw).strip().strip('"') not in ("0", "False", "false"):
+            self.skipTest("样本工程本身开着支撑")
+        out = self.save_to(win, "support_off.3mf")
+        p = ThreeMfProject.load(str(out))
+        self.assertEqual(str(p.get("enable_support")).strip().strip('"'), "0")
+
+
+class TestFilamentIdentityKept(_Base):
+    """v1.3 反馈②：保存后耗材被换成通用预设、流量比丢失。"""
+
+    def test_custom_filament_name_survives(self):
+        win = self.make_window()
+        before = str(win.project.get("filament_settings_id") or "")
+        if "多彩屋" not in before:  # 换别的自建料名也算通过，只要不被改掉
+            self.assertNotIn("Bambu ", before)
+        out = self.save_to(win, "fil_keep.3mf")
+        p = ThreeMfProject.load(str(out))
+        self.assertEqual(str(p.get("filament_settings_id") or ""), before)
+
+    def test_flow_ratio_pinned_in_filament_slot(self):
+        win = self.make_window()
+        out = self.save_to(win, "fil_flow.3mf")
+        p = ThreeMfProject.load(str(out))
+        self.assertIsNotNone(p.get("filament_flow_ratio"))
+        slots = json.loads(p.get("different_settings_to_system"))
+        self.assertIn("filament_flow_ratio", slots[1])
