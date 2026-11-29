@@ -65,8 +65,8 @@ def _same_num(a, b) -> bool:
 
 from core import (bambu_profiles, brief, detector, filament_write, hardware, hotend,
                   ironing, machine_sync, model_analysis,
-                  modes as modes_reg, preset_diff, report, rules_engine, safety,
-                  schema, scope, seam_plan, shape_rules, slice_check, special,
+                  modes as modes_reg, preset_diff, preset_names, report, rules_engine,
+                  safety, schema, scope, seam_plan, shape_rules, slice_check, special,
                   studio_env, studio_ui,
                   support_model, thermal, threemf)
 from html import escape as html_escape
@@ -1408,6 +1408,18 @@ class MainWindow(QMainWindow):
     def _current_filament(self) -> str:
         return self.cmb_filament.currentData() or "GENERIC"
 
+    def _current_printer_psid(self) -> str:
+        """当前机型 + 喷嘴对应的机器预设名（`Bambu Lab P2S 0.4 nozzle`）。"""
+        key = self._current_printer()
+        label = ""
+        for k, text in self.engine.printer_choices():
+            if k == key:
+                label = str(text).split("（")[0].split("(")[0].strip()
+                break
+        if not label:
+            label = f"Bambu Lab {key}"
+        return preset_names.machine_settings_id(label, self._current_nozzle())
+
     def _current_nozzle(self) -> float:
         return float(self.cmb_nozzle.currentData() or 0.4)
 
@@ -1604,11 +1616,20 @@ class MainWindow(QMainWindow):
         self._suppress = True
         self.cmb_custom.clear()
         self.cmb_custom.addItem("（不使用自定义耗材）", None)
+        psid = self._current_printer_psid()
+        hidden = []
         for p in presets:
             mark = "" if p.resolvable else "  ⚠"
+            problem = preset_names.compat_problem(p.name, psid)
+            if problem:
+                mark = "  ⚠"
+                hidden.append((p.name, problem))
             self.cmb_custom.addItem(f"{p.name}{mark}", p.name)
             i = self.cmb_custom.count() - 1
-            self.cmb_custom.setItemData(i, p.display_detail, Qt.ItemDataRole.ToolTipRole)
+            tip = p.display_detail
+            if problem:
+                tip = f"{tip}\n⚠ {problem}"
+            self.cmb_custom.setItemData(i, tip, Qt.ItemDataRole.ToolTipRole)
         self.cmb_custom.setEnabled(bool(presets))
         self._suppress = False
         self._sync_preview_custom_list()
@@ -1627,6 +1648,11 @@ class MainWindow(QMainWindow):
         for p in presets:
             tail = "" if p.resolvable else "（父预设缺失，按族基线处理）"
             self._log(f"  · {p.name} ← {p.family} ｜ {p.display_detail}{tail}")
+        if hidden:
+            self._log(f"有 {len(hidden)} 支预设在你当前机型（{psid}）上 Studio 不会列出来，"
+                      "它们标了 ⚠ —— 不是预设丢了，是父预设只认别的机器：", "warn")
+            for name, problem in hidden[:6]:
+                self._log(f"  · {name}：{problem}", "warn")
         if not quiet:
             self.statusBar().showMessage(f"已同步 {len(presets)} 支自定义耗材", 5000)
         # 自动挑一支名字与工程里识别出的耗材最接近的
@@ -2171,6 +2197,7 @@ class MainWindow(QMainWindow):
             self._log("· " + n)
         if self._current_fil_mode() == "keep":
             self._log("· 你选了「不改耗材页」：热床温度、风速、喷头温度等耗材页的键一个都没写。", "info")
+        self._log(self._filament_dialog_hint(), "info")
         if self.result.ironing:
             self._log("· " + self.result.ironing)
         for n in getattr(self.result, "special_notes", []) or []:
@@ -2195,6 +2222,39 @@ class MainWindow(QMainWindow):
             f"已另存：\n{out}\n\n写入 {len(written)} 项参数。\n"
             "用 Bambu Studio 打开这个新文件，直接切片即可。\n"
             "原工程文件没有被修改。")
+
+    def _filament_dialog_hint(self) -> str:
+        """Studio 打开工程时会问「保存 / 丢弃」，这一句讲清楚点哪个。
+
+        这是粉丝反馈里最绕的一件事：「点了保存，耗材数据却没有修改」——
+        因为那个弹窗问的是「用工程里的值覆盖本地预设，还是用本地预设覆盖工程」，
+        点错方向，看到的就是另一边的值。
+        """
+        name = ""
+        raw = self.project.settings.get("filament_settings_id") if self.project else None
+        if isinstance(raw, list) and raw:
+            name = str(raw[0])
+        elif isinstance(raw, str) and raw.strip().startswith("["):
+            try:
+                arr = json.loads(raw)
+                name = str(arr[0]) if arr else ""
+            except ValueError:
+                name = ""
+        elif isinstance(raw, str):
+            name = raw.strip()
+        mode = self._current_fil_mode()
+        if mode == "new":
+            return ("· Studio 打开后会看到一份新的耗材「" + (name or "原名 + 优化") +
+                    "」并问「是否保存」——点保存，这套参数才会变成你耗材列表里的一支；"
+                    "点丢弃只是不存预设，本次切片仍按工程里的值走。")
+        if mode == "keep" or not name:
+            return "· 这次没动耗材页，Studio 打开不会弹「保存 / 丢弃」。"
+        if not preset_names.is_user_preset(name, "filament"):
+            return "· 耗材页改的是工程里的值；Studio 打开若弹「保存 / 丢弃」，点「保存」才把这套值写进预设。"
+        return (f"· 「{name}」是你自己在 Studio 里建的预设。打开工程若弹「保存 / 丢弃」："
+                "点「保存」= 用工程里的这套参数覆盖你那支预设（进 Studio 后能看到改后的值）；"
+                "点「丢弃」= 用回预设原来的值，本次耗材页的改动就不生效了。"
+                "想两边都保留，就把上面「耗材页」选成「新建一份耗材」。")
 
     def _compat_rows(self, settings: dict) -> list:
         """本机 Studio 认不认识这份文件：版本 / 板子 / 机型，三个最容易导致「导入不对」的点。"""

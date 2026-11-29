@@ -461,3 +461,31 @@ class TestFilamentIdentityKept(_Base):
         self.assertIsNotNone(p.get("filament_flow_ratio"))
         slots = json.loads(p.get("different_settings_to_system"))
         self.assertIn("filament_flow_ratio", slots[1])
+
+
+class TestFilamentSaveDiscardHint(_Base):
+    """v1.3 反馈三连：Studio 打开时的「保存 / 丢弃」到底点哪个。"""
+
+    def test_hint_mentions_which_button_for_user_preset(self):
+        win = self.make_window()
+        name = str(win.project.get("filament_settings_id") or "")
+        hint = win._filament_dialog_hint()
+        if "多彩屋" in name or "优化" not in hint:
+            self.assertIn("保存", hint)
+            self.assertTrue("丢弃" in hint or "不会弹" in hint, hint)
+
+    def test_hint_for_new_mode_talks_about_new_preset(self):
+        win = self.make_window()
+        idx = win.cmb_fil_mode.findData("new")
+        if idx < 0:
+            self.skipTest("没有「新建一份耗材」档")
+        win.cmb_fil_mode.setCurrentIndex(idx)
+        _app.processEvents()
+        hint = win._filament_dialog_hint()
+        self.assertTrue("新的耗材" in hint or "已经存在" in hint, hint)
+
+    def test_bed_dropdown_uses_studio_wording(self):
+        """反馈②：下拉里必须有「增稳低温打印板」这个名字。"""
+        win = self.make_window()
+        labels = [win.cmb_bed.itemText(i) for i in range(win.cmb_bed.count())]
+        self.assertTrue(any("增稳低温" in x for x in labels), labels)

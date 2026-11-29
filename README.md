@@ -18,7 +18,7 @@
 
 ---
 
-### v1.3（2026-11-29）— 四条粉丝反馈：支撑少开、耗材别被换掉、加「快/细」档、界面不那么理工男
+### v1.3（2026-11-29）— 五批粉丝反馈：支撑少开、耗材别被换掉、加「快/细」档、界面不那么理工男、板名与「保存/丢弃」
 
 **1. 支撑：能不加就不加**
 
@@ -67,6 +67,33 @@
 
 实测（P2S / PLA / 0.4 / `samples/shape_plate_flat.3mf`）：均衡 层高 0.2、密度 15%、gyroid、外壁 170；速度优先 层高 0.24、密度 9%、grid、外壁 208.3；快速草稿 层高 0.24、密度 15%、外壁 200。
 真件切片（`鱼缸温度计支架`，P2S / PETG）：均衡 237 层 / 59m25s / 18.11 g → 速度优先 228 层 / 53m11s / 14.92 g（时间 −10%、耗材 −18%），写入 22 项全部在 gcode 里生效。
+
+---
+
+**5. 打印板用 Studio 自己的中文名；耗材身份对齐；打开时的「保存 / 丢弃」讲清楚**
+
+粉丝原话：「这里打印板没有增稳低温打印板的选项」「选了我设置的耗材，导出后流量比例是默认的」。
+
+- **板名换成 Studio 菜单里的词**（原来叫「超粘板 Supertack」，用户拿菜单对不上）：
+
+| 我们显示 | 写进 3mf 的值 | Studio 菜单 |
+|---|---|---|
+| 增稳低温打印板 | `Supertack Plate` | 增稳低温打印板 |
+| 纹理PEI打印板 | `Textured PEI Plate` | 纹理PEI打印板 |
+| 光面PEI（高温）打印板 | `High Temp Plate` | 光面PEI打印板 |
+| 工程材料打印板 | `Engineering Plate` | 工程材料打印板 |
+| 低温打印板 | `Cool Plate` | 低温打印板 |
+
+  顺手修了一个真 bug：下拉原来只列 3 块板——本机 Studio 的翻译表里 `Cool Plate SuperTack` 与 `Smooth PEI Plate / High Temp Plate` 两种写法对不上我们的规范名，被「本机不认识的板子」过滤器误删了（`core/studio_env.py::_plate_keys()` 现在按别名拆开逐个归一，「增稳低温打印板」「光面PEI（高温）打印板」都回来了）。
+
+- **耗材身份对齐**：工程里若只是「通用值」（`filament_flow_ratio = 1.0`、`filament_max_volumetric_speed = 0`、缺成本/温度区间），而你的预设里有真值，就按预设补上并写回工程（本机实测 `flow 1.0 → 0.95`、`max_vol 0 → 18`）；**你自己调过的值一律不动**。
+
+- **Studio 打开时弹「保存 / 丢弃」该点哪个**：日志里直接写。自建预设时——
+  - 点**保存** = 用工程里的值覆盖你那支预设；
+  - 点**丢弃** = 用回预设原值，本次耗材页改动不生效；
+  - 想两边都保留 → 保存时选「新建一份耗材」（会建 `原名 优化`）。
+
+- **「我软件里有、Studio 里没有」不是丢了**：耗材列表里凡是 Studio 在你当前机型上不会列出的预设，名字前标 ⚠、tooltip 写明原因（例：「继承自 Bambu PETG Basic @BBL P2S，那支只认 P2S，A1 上不会列出来」），日志末尾汇总一条。
 
 ---
 
@@ -1414,7 +1441,7 @@ dist\assets\donate.png      ← 换这张图即可（建议正方形或 4:5，�
 
 ```bash
 python -m pytest tests/ -q --ignore=tests/test_ui_flow.py   # 主套件：365 passed, 2 skipped, 224 subtests
-python -m pytest tests/test_ui_flow.py -q                    # 界面级：29 passed（离屏跑真窗口，含保存后重读）
+python -m pytest tests/test_ui_flow.py -q                    # 界面级：35 passed（离屏跑真窗口，含保存后重读）
 python tools/_smoke_ui.py            # 离屏跑完整 UI 并截图
 python tools/audit_coverage.py       # 参数覆盖审计（真实工程 + 官方预设做差集）
 python tools/verify_real_project.py  # 真实工程写回逐键回读校验（用 BST_PROJECT 指定工程）
@@ -1428,7 +1455,7 @@ python tools/verify_real_project.py  # 真实工程写回逐键回读校验（�
 | `tests/test_v12_features.py` / `test_choices.py` | 热床×板×室温、风扇强弱、熨烫、接缝、耗材页三档、特殊模式 |
 | `tests/test_ui_flow.py` | 真窗口：选机型后机器页、值能重开、布局不重叠、结论卡、耗材身份与流量比保留 |
 
-**当前 408 项通过（主套件 376 + 界面级 32），2 skipped，224 subtests。**
+**当前 420 项通过（主套件 385 + 界面级 35），2 skipped，224 subtests。**
 
 ---
 

@@ -302,9 +302,12 @@ def apply_to_project(project, *, also: list[str] | None = None) -> str:
                 f_name = txt.strip('[]"\' ')
         else:
             f_name = txt
+    # 自建耗材：先把身份键（流量比 / 最大体积流量 …）对齐成预设里的真值，
+    # 否则工程里存着旧缓存（通用料的 1.0），Studio 打开按预设合并，
+    # 用户看到的仍是「默认流量比」，还会弹「保存 / 丢弃」。
+    align_notes = align_filament_identity(settings, f_name)
     f_keys = sorted(set(buckets["filament"]) | set(_declared(f_name, settings, "filament"))
                     | {k for k in FILAMENT_PIN_KEYS if k in settings})
-
     # 机器槽：只有非结构性键进得来（split_by_scope 已过滤）
     m_name = str(settings.get("printer_settings_id") or "")
     m_keys = sorted(set(buckets["machine"]) | set(_declared(m_name, settings, "machine")))
@@ -322,8 +325,109 @@ def apply_to_project(project, *, also: list[str] | None = None) -> str:
     n_p = len([x for x in tri[0].split(";") if x])
     n_f = len([x for x in tri[1].split(";") if x])
     n_m = len([x for x in tri[2].split(";") if x])
+    tail = ("；" + "，".join(align_notes)) if align_notes else ""
     return (f"工艺 {n_p} 项 / 耗材 {n_f} 项 / 机器 {n_m} 项"
-            f"（预设「{preset_name or '无法解析'}」）")
+            f"（预设「{preset_name or '无法解析'}」{tail}）")
+
+
+def _first_num(v):
+    """工程里的值可能是 ["0.95","0.95"] / "0.95" / "nil"，取第一个能读的数。"""
+    if isinstance(v, (int, float)):
+        return float(v)
+    if isinstance(v, (list, tuple)):
+        for item in v:
+            got = _first_num(item)
+            if got is not None:
+                return got
+        return None
+    txt = str(v or "").strip().strip('"')
+    if txt.startswith("["):
+        try:
+            return _first_num(json.loads(txt))
+        except ValueError:
+            return None
+    if txt.lower() in ("", "nil", "none", "null"):
+        return None
+    try:
+        return float(txt.rstrip("%"))
+    except ValueError:
+        return None
+
+
+def _as_text_array(value, like) -> str:
+    """按工程里那个键原有的形态写回（数组键写 JSON 文本，单值键写字符串）。"""
+    num = _first_num(value)
+    rows = like
+    if isinstance(rows, str) and rows.strip().startswith("["):
+        try:
+            rows = json.loads(rows)
+        except ValueError:
+            rows = None
+    if isinstance(rows, (list, tuple)) and rows:
+        n = len(rows)
+    else:
+        n = 1
+    if num is None:
+        return json.dumps([str(value)] * n, ensure_ascii=False)
+    txt = f"{num:g}"
+    return json.dumps([txt] * n, ensure_ascii=False)
+
+
+#: 这些键在「工程里的值还是通用料的默认值」时才用用户预设的真值对齐。
+#: 只在明显是默认值/空值时才动，用户自己调过的值一律不碰。
+_ALIGN_DEFAULTS = {
+    "filament_flow_ratio": 1.0,
+    "filament_max_volumetric_speed": 0.0,
+}
+
+
+def align_filament_identity(settings: dict, name: str) -> list[str]:
+    """把用户自建耗材的身份键对齐成预设里的真值，返回做了哪些改动（人话）。
+
+    反馈原话：「保存导出后用切片软件打开，耗材里的流量比例是默认的，不是我自己
+    设置的；鼠标放上去其实也显示我设置的流量比例，但导出不同步」。
+    根因是工程里的耗材页值是旧缓存（通用料的 1.0），而他自己那支预设是 0.95，
+    Studio 一打开就会按预设合并 —— 显式把两边对齐，导出后看到的就是他设的值。
+    """
+    if not name:
+        return []
+    try:
+        from . import preset_names
+        values = preset_names.user_preset_values(name)
+    except Exception:
+        return []
+    if not values:
+        return []
+    notes: list[str] = []
+    slots = 1
+    raw_ids = settings.get("filament_settings_id")
+    if isinstance(raw_ids, list) and raw_ids:
+        slots = len(raw_ids)
+    elif isinstance(raw_ids, str) and raw_ids.strip().startswith("["):
+        try:
+            slots = max(1, len(json.loads(raw_ids)))
+        except ValueError:
+            slots = 1
+    for key in FILAMENT_PIN_KEYS:
+        if key not in values:
+            continue
+        cur = _first_num(settings.get(key))
+        want = _first_num(values.get(key))
+        if want is None:
+            continue
+        limit = _ALIGN_DEFAULTS.get(key)
+        stale = cur is None or (limit is not None and abs(cur - limit) < 1e-9
+                                and abs(want - limit) > 1e-9)
+        if not stale:
+            continue
+        if cur is not None and abs(want - cur) < 1e-9:
+            continue
+        like = settings.get(key)
+        if like is None and slots > 1:
+            like = [""] * slots
+        settings[key] = _as_text_array(values.get(key), like)
+        notes.append(f"{key} 由 {cur if cur is not None else '空'} 对齐成预设真值 {want:g}")
+    return notes
 
 
 def declared_counts(settings: dict) -> tuple[int, int, int]:

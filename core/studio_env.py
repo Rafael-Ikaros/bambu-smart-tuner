@@ -105,8 +105,13 @@ class StudioEnv:
     def supports_plate(self, name: str) -> bool:
         if not self.found:
             return True                      # 没装 Studio 就不拦
-        key = _norm_plate(name)
-        return any(_norm_plate(p) == key for p in self.plates)
+        want = _plate_keys(name)
+        if not want:
+            return True
+        have = set()
+        for one in self.plates:
+            have |= _plate_keys(one)
+        return bool(want & have)
 
     def supports_machine(self, model: str) -> bool:
         if not self.found:
@@ -119,7 +124,9 @@ class StudioEnv:
 #: 两边比对前先归一到同一套英文名上。
 _ZH_PLATES = {
     "超粘板": "Supertack Plate",
-    "增稳低温打印板": "Cool Plate",
+    "超粘板 supertack": "Supertack Plate",
+    "增稳低温打印板": "Supertack Plate",
+    "增稳低温板": "Supertack Plate",
     "低温板": "Cool Plate",
     "工程材料打印板": "Engineering Plate",
     "工程板": "Engineering Plate",
@@ -130,6 +137,32 @@ _ZH_PLATES = {
     "高温打印板": "Smooth PEI Plate / High Temp Plate",
     "高温板": "Smooth PEI Plate / High Temp Plate",
 }
+
+
+def _canon_plate(name: str) -> str:
+    """收敛成规则库里的板子键（`Supertack Plate` 这种）。
+
+    中文菜单名（「增稳低温打印板」）、Studio 的长名（`Smooth PEI Plate / High Temp Plate`）、
+    工程里的写法（`Cool Plate SuperTack`）都走 `thermal.normalize_plate()`，它认识全部别名。
+    """
+    try:
+        from . import thermal
+        key = thermal.normalize_plate(name)
+        if key:
+            return key
+    except Exception:
+        pass
+    return _norm_plate(name)
+
+
+def _plate_keys(name: str) -> set:
+    """一个板名可能写成「A / B」两种叫法，拆开逐个归一。"""
+    out = set()
+    for part in re.split(r"[/|,]", str(name or "")):
+        key = _canon_plate(part)
+        if key:
+            out.add(key)
+    return out
 
 
 def _norm_plate(name: str) -> str:
@@ -192,6 +225,8 @@ def _mo_plate_names(root: str) -> list:
                 found.append("Smooth PEI Plate / High Temp Plate")
     if b"Engineering Plate" in blob and "Engineering Plate" not in found:
         found.append("Engineering Plate")
+    if b"SuperTack" in blob and "Supertack Plate" not in found:
+        found.append("Supertack Plate")
     if b"Cool Plate" in blob and "Cool Plate" not in found:
         found.append("Cool Plate")
     if b"Textured PEI Plate" in blob and "Textured PEI Plate" not in found:

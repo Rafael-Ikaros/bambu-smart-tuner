@@ -136,8 +136,27 @@ class TestPlateLabelsAreChinese(unittest.TestCase):
 
     def test_label_lookup_tolerates_raw_settings(self):
         from core import thermal
-        self.assertEqual(thermal.plate_label("Textured PEI Plate"), "纹理 PEI 板")
-        self.assertIn("超粘", thermal.plate_label("Supertack"))
+        self.assertEqual(thermal.plate_label("Textured PEI Plate"), "纹理PEI打印板")
+        self.assertIn("增稳低温", thermal.plate_label("Supertack"))
+        # Studio 界面上的中文名要能反查回工程里的英文串
+        self.assertEqual(thermal.normalize_plate("增稳低温打印板"), "Supertack Plate")
+        self.assertEqual(thermal.normalize_plate("低温打印板"), "Cool Plate")
+
+    def test_cool_plate_supertack_is_not_the_plain_cool_plate(self):
+        """`Cool Plate SuperTack` 里也含 "cool plate"，认错就写到错误的板温键上。"""
+        from core import thermal
+        self.assertEqual(thermal.normalize_plate("Cool Plate SuperTack"), "Supertack Plate")
+        self.assertEqual(thermal.plate_label("Cool Plate SuperTack"), "增稳低温打印板")
+        self.assertEqual(thermal.plate_label("Cool Plate"), "低温打印板")
+
+    def test_labels_use_studio_wording(self):
+        """用词必须和 Studio 界面一致，不然用户拿着 Studio 的菜单找不到对应项。"""
+        from core import thermal
+        self.assertEqual(thermal.plate_label("Supertack Plate"), "增稳低温打印板")
+        self.assertEqual(thermal.plate_label("Textured PEI Plate"), "纹理PEI打印板")
+        self.assertEqual(thermal.plate_label("High Temp Plate"), "光面PEI（高温）打印板")
+        self.assertEqual(thermal.plate_label("Engineering Plate"), "工程材料打印板")
+        self.assertEqual(thermal.plate_label("Cool Plate"), "低温打印板")
 
 
 class TestOnlyStudioPlateTypes(unittest.TestCase):

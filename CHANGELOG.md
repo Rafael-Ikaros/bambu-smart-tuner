@@ -43,7 +43,17 @@
 - 实测（P2S/PLA/0.4）：均衡 层高 0.2、密度 15%、gyroid、外壁 170 → 速度优先 0.24 / 9% / grid / 208.3 → 快速草稿 0.24 / 15% / 200。
 - 命令行：`python -m core.cli optimize x.3mf -m speed`（原 `--pref` 参数已删）。
 
-**测试**：主套件 `376 passed, 2 skipped, 224 subtests`，界面级 `32 passed`（合计 408；v1.2 是 387 + 24）。v1.3 新增 `tests/test_speed_mode.py`（9 条）+ `TestSpeedMode`（3 条），以及支撑三条：`test_user_disabled_support_is_never_turned_on`、`test_user_disabled_wins_even_when_geometry_wants_support`、`test_small_overhang_area_needs_no_support`。
+**5. 打印板用 Studio 的中文名；耗材身份对齐；「保存 / 丢弃」讲清楚**
+
+- 反馈原话：「这里打印板没有增稳低温打印板的选项」「选了我设置的耗材，导出后用切片软件打开，流量比例是默认的」。
+- 板名（`core/thermal.py::PLATE_LABELS`）改成 Studio 菜单用词：增稳低温打印板 / 纹理PEI打印板 / 光面PEI（高温）打印板 / 工程材料打印板 / 低温打印板；`PLATE_ALIASES` 收 Studio 中文名、`Cool Plate SuperTack` 等写法，`normalize_plate()` 先判 supertack（否则 `Cool Plate SuperTack` 会被认成普通低温板，板温键就写错了）。
+- 顺手修的真 bug：下拉只列 3 块板。`core/studio_env.py::_mo_plate_names()` 从翻译表里扫不到 `Supertack Plate`，`_norm_plate()` 又把 `Smooth PEI Plate / High Temp Plate` 与 `High Temp Plate` 归一成两个不同串，`supports_plate()` 于是把它们判成「本机不认识」被过滤掉。现在 `_canon_plate()/_plate_keys()` 按 `/` 拆开再用 `thermal.normalize_plate()` 比对，翻译表也补了 `SuperTack` 探测；实测 5 块板全部回来。`_ZH_PLATES["增稳低温打印板"]` 原来错映射到 `Cool Plate`，已改 `Supertack Plate`。
+- 耗材身份对齐（`core/preset_diff.py::align_filament_identity`）：工程里只有通用值（`filament_flow_ratio == 1.0`、`filament_max_volumetric_speed == 0`、缺成本/喷嘴温度区间）而用户预设里有真值时，按预设补上并写回；用户自己调过的值不碰。实测 `flow 1.0 → 0.95`、`max_vol 0 → 18`、`filament_cost/nozzle_temperature_range_low|high` 缺失补齐，槽数与 `filament_settings_id` 一致。
+- 新增 `core/preset_names.py::user_preset_values()`（把用户目录预设塞进 `bambu_profiles` 索引再沿 `inherits` 合并，实测「多彩屋petg」→ 114 个键）与 `compat_problem()`（复刻 Studio 的兼容过滤：用户预设看父预设的 `compatible_printers`）。
+- 界面（`ui/main_window.py`）：①耗材列表里「Studio 在你当前机型上不会列出」的预设标记 ⚠ + tooltip 写原因，日志末尾汇总「不是预设丢了」；②新增 `_filament_dialog_hint()`，保存后直接说 Studio 弹「保存 / 丢弃」该点哪个（保存=用工程值覆盖预设、丢弃=改动不生效、想都保留就选「新建一份耗材」）。
+- 关键验证：真件 3mf 经 `--export-settings` 回读，`filament_flow_ratio=['0.95','0.95','0.95']`、`filament_settings_id=['多彩屋petg']` 都在 —— **工程里的流量比 Studio 是认的**，用户看到「默认值」来自打开时的预设合并语义，不是我们没写进去。
+
+**测试**：主套件 `385 passed, 2 skipped, 224 subtests`，界面级 `35 passed`（合计 420；v1.2 是 387 + 24）。v1.3 新增 `tests/test_speed_mode.py`（9 条）+ `TestSpeedMode`（3 条），以及支撑三条：`test_user_disabled_support_is_never_turned_on`、`test_user_disabled_wins_even_when_geometry_wants_support`、`test_small_overhang_area_needs_no_support`。
 
 ## v1.2（2026-11-26，当前版本）
 

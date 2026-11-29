@@ -33,7 +33,8 @@ import os
 from typing import Any
 
 __all__ = ["index", "compatible", "compat_of", "remap", "nozzle_of", "machine_settings_id",
-           "is_user_preset", "user_presets", "user_preset_dirs"]
+           "is_user_preset", "user_presets", "user_preset_dirs", "user_preset_values",
+           "compat_problem"]
 
 _CACHE_NAME = "preset_names.json"
 
@@ -154,6 +155,48 @@ def is_user_preset(name: str, kind: str = "filament") -> bool:
     return key in user_presets(kind)
 
 
+def user_preset_values(name: str, kind: str = "filament") -> dict:
+    """把用户自建预设沿 `inherits` 合并成完整键值表（读不到就返回 {}）。
+
+    为什么需要它
+    ------------
+    工程文件里的耗材页值是「当时那支预设的缓存」。用户换过机器、或者工程是很久
+    以前存的，缓存就可能还是通用料的值（流量比 1.0），而他自己那支预设是 0.95。
+    这种「工程里一个值、预设里另一个值」正是 Studio 打开时弹出
+    「保存 / 丢弃」的原因，也是反馈里「导出后流量比例是默认的」的来源：
+    用户在弹窗里点了「丢弃」，Studio 就用本地预设的值盖掉工程里的值。
+
+    拿到预设的真值之后，保存时可以把它对齐进工程，两边一致，弹窗基本不再出现。
+    """
+    key = str(name or "").strip()
+    if not key or not is_user_preset(key, kind):
+        return {}
+    try:
+        from . import bambu_profiles
+        from pathlib import Path
+        index_ = bambu_profiles.build_index()
+        # build_index 只收系统预设；用户预设得自己塞进去，否则沿 inherits 解析不到它
+        for folder in user_preset_dirs(kind):
+            for fname in os.listdir(folder):
+                if not fname.endswith(".json"):
+                    continue
+                path = os.path.join(folder, fname)
+                try:
+                    with open(path, "r", encoding="utf-8-sig") as fh:
+                        cfg = json.load(fh)
+                except Exception:
+                    continue
+                if not isinstance(cfg, dict):
+                    continue
+                nm = str(cfg.get("name") or fname[:-5]).strip()
+                if nm and nm not in index_:
+                    index_[nm] = {"path": Path(path), "data": cfg}
+        merged, chain = bambu_profiles.resolve(key, index_)
+    except Exception:
+        return {}
+    return dict(merged) if chain else {}
+
+
 def index(root: str = "") -> dict:
     """{'process': [...], 'filament': [...]}，带磁盘缓存（目录 mtime 变才重扫）。"""
     inst = _root(root)
@@ -241,6 +284,35 @@ def compat_of(name: str, kind: str = "process", root: str = "") -> list:
         if item["name"] == want:
             return list(item["compat"])
     return []
+
+
+def compat_problem(name: str, printer_settings_id: str, kind: str = "filament",
+                   root: str = "") -> str:
+    """这个预设在这台机器上「Studio 会不会列出来」；列不出来就返回原因（人话）。
+
+    为什么要有它：Studio 的耗材下拉只列 `compatible_printers` 认当前机器的预设，
+    而我们把用户目录扫出来的预设全列了 —— 于是用户看到「咱软件里有、Studio 里没有」，
+    以为是预设丢了。这里按 Studio 的规矩判一遍，界面把不可用的标出来。
+    """
+    key = str(name or "").strip()
+    want = str(printer_settings_id or "").strip()
+    if not key or not want:
+        return ""
+    if is_user_preset(key, kind):
+        parent = str((user_presets(kind).get(key) or {}).get("inherits") or "").strip()
+        if not parent:
+            return ""           # 没有父预设：Studio 按当前机器直接算，不判
+        own = compat_of(parent, kind, root)
+        if not own:
+            return ""
+        if want in own:
+            return ""
+        return (f"继承自「{parent}」，那支预设只认 {'、'.join(own[:3])}"
+                f"{' 等' if len(own) > 3 else ''}；在 {want} 上 Studio 不会把它列出来")
+    own = compat_of(key, kind, root)
+    if not own or want in own:
+        return ""
+    return f"这支预设只认 {'、'.join(own[:3])}，在 {want} 上 Studio 不会列出来"
 
 
 def remap(name: str, printer_settings_id: str, kind: str = "process",

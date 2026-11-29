@@ -61,6 +61,16 @@ PLATE_ALIASES = {
     "high temperature plate": "High Temp Plate",
     "supertack": "Supertack Plate",
     "cool plate (superTack)".lower(): "Supertack Plate",
+    # Studio 界面上的官方中文名（用户拿着 Studio 的菜单来对照，得认出来）
+    "增稳低温打印板": "Supertack Plate",
+    "增稳低温板": "Supertack Plate",
+    "增稳低温": "Supertack Plate",
+    "低温打印板": "Cool Plate",
+    "纹理pei打印板": "Textured PEI Plate",
+    "纹理pei板": "Textured PEI Plate",
+    "工程材料打印板": "Engineering Plate",
+    "光面pei（高温）打印板": "High Temp Plate",
+    "光面pei打印板": "High Temp Plate",
     "textured": "Textured PEI Plate",
     "engineering": "Engineering Plate",
     "cool": "Cool Plate",
@@ -69,11 +79,11 @@ PLATE_ALIASES = {
 #: 板型的中文名。工程文件里必须写英文（Studio 只认那几个串），
 #: 界面上给人看的一律用中文 —— 用户反馈「打印板用中文」。
 PLATE_LABELS = {
-    "Supertack Plate": "超粘板 Supertack",
-    "Textured PEI Plate": "纹理 PEI 板",
-    "High Temp Plate": "高温板（含光滑 PEI）",
-    "Engineering Plate": "工程板",
-    "Cool Plate": "低温板",
+    "Supertack Plate": "增稳低温打印板",
+    "Textured PEI Plate": "纹理PEI打印板",
+    "High Temp Plate": "光面PEI（高温）打印板",
+    "Engineering Plate": "工程材料打印板",
+    "Cool Plate": "低温打印板",
 }
 
 #: 这些键是 Bambu Studio 工程文件里的**标准键**：任何一台机器的工程都认。
@@ -128,6 +138,10 @@ def normalize_plate(name: str) -> str:
     low = txt.lower()
     if low in PLATE_ALIASES:
         return PLATE_ALIASES[low]
+    # `Cool Plate SuperTack`（增稳低温板）里也含 "cool plate"，必须先判 supertack，
+    # 否则会被认成普通低温板 —— 板温键不同，写错就等于温度全错。
+    if "supertack" in low or "增稳低温" in txt:
+        return "Supertack Plate"
     for t in PLATE_TYPES:
         if t.lower() == low:
             return t
@@ -167,12 +181,11 @@ def plate_label(name: str) -> str:
     txt = str(name or "").strip()
     if not txt:
         return ""
-    for key, label in PLATE_LABELS.items():
-        if txt == key:
-            return label
-    low = txt.lower()
-    for key, label in PLATE_LABELS.items():
-        if key.lower() in low or low in key.lower():
+    key = normalize_plate(txt)
+    if key:
+        return PLATE_LABELS.get(key, txt)
+    for name_key, label in PLATE_LABELS.items():
+        if name_key.lower() in txt.lower() or txt.lower() in name_key.lower():
             return label
     return txt
 
