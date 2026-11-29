@@ -383,6 +383,35 @@ class TestBedOptionsFollowMachine(_Base):
                          "所选板被机型排除时应退回「跟随工程」")
 
 
+class TestPrintPref(_Base):
+    """v1.3 反馈④：「有些东西不需要那么精密，只需要速度」。"""
+
+    def test_three_choices(self):
+        win = self.make_window()
+        vals = [win.cmb_pref.itemData(i) for i in range(win.cmb_pref.count())]
+        self.assertEqual(vals, ["speed", "balanced", "quality"])
+        self.assertEqual(win._current_pref(), "balanced")
+        self.assertIn("平衡", win.lbl_pref_hint.text())
+
+    def test_speed_choice_changes_result(self):
+        win = self.make_window()
+        base_layer = float(win.result.values["layer_height"])
+        idx = win.cmb_pref.findData("speed")
+        win.cmb_pref.setCurrentIndex(idx)
+        _app.processEvents()
+        self.assertEqual(win.result.print_pref, "speed")
+        self.assertGreater(float(win.result.values["layer_height"]), base_layer)
+        self.assertIn("速度优先", win.lbl_pref_hint.text())
+
+    def test_speed_survives_save(self):
+        win = self.make_window()
+        win.cmb_pref.setCurrentIndex(win.cmb_pref.findData("speed"))
+        _app.processEvents()
+        out = self.save_to(win, "speed.3mf")
+        p = ThreeMfProject.load(str(out))
+        self.assertGreaterEqual(_first(p.get("layer_height")), 0.22)
+
+
 class TestSupportRespectsUser(_Base):
     """v1.3 反馈①：模型不用支撑却被加了支撑。"""
 

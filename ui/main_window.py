@@ -549,6 +549,19 @@ class MainWindow(QMainWindow):
         self.chk_timecap.stateChanged.connect(lambda *_: self._reoptimize())
         row1.addWidget(self.chk_timecap)
 
+        # 打印取向：速度 / 平衡 / 精细。只换「速度与精度」这一头，不动材料温度。
+        lbl_pref = QLabel("取向")
+        row1.addWidget(lbl_pref)
+        self.cmb_pref = QComboBox()
+        for _key, _label, _hint in self._pref_options():
+            self.cmb_pref.addItem(_label, _key)
+            self.cmb_pref.setItemData(self.cmb_pref.count() - 1, _hint,
+                                      Qt.ItemDataRole.ToolTipRole)
+        self.cmb_pref.setCurrentIndex(max(0, self.cmb_pref.findData("balanced")))
+        self.cmb_pref.setFixedWidth(130)
+        self.cmb_pref.currentIndexChanged.connect(self._on_pref_changed)
+        row1.addWidget(self.cmb_pref)
+
         # 支撑开关：自动只决定「开不开 + 用多少料」，落点必须人看过
         lbl_sup = QLabel("支撑")
         row1.addWidget(lbl_sup)
@@ -579,6 +592,12 @@ class MainWindow(QMainWindow):
         self.lbl_support_hint.setObjectName("muted")
         self.lbl_support_hint.setWordWrap(True)
         m.addWidget(self.lbl_support_hint)
+
+        # 取向一句话解释：让用户知道这一档到底改了哪几个量、代价是什么
+        self.lbl_pref_hint = QLabel(self._pref_hint_text("balanced"))
+        self.lbl_pref_hint.setObjectName("muted")
+        self.lbl_pref_hint.setWordWrap(True)
+        m.addWidget(self.lbl_pref_hint)
 
         self.radios["balanced"].setChecked(True)
         self.mode_group.idToggled.connect(self._on_mode_toggled)
@@ -1722,6 +1741,42 @@ class MainWindow(QMainWindow):
         return ("自动：先看上部悬垂面积有没有超过 300 mm²、最长桥接有没有超过 30 mm，"
                 "两项都不超就判「不需要支撑」，占比只在超大件上兜底。" + eng)
 
+    # ---------------------------------------------------------------- 打印取向
+    def _pref_options(self) -> list[tuple[str, str, str]]:
+        """(值, 显示名, 悬停说明)。文案与规则库 print_pref 一一对应。"""
+        return [
+            ("speed", "速度优先",
+             "层高放大 20%、墙收 2 圈、填充六成改直线、壳层各减一层，各档速度上浮 20%~35%。" + "\n" +
+             "仍然受机型上限与体积流量约束，不会写出机器跑不出来的速度。" + "\n" +
+             "表面会比精细档粗一点 —— 适合支架、壳体内部件、打样。"),
+            ("balanced", "平衡（默认）",
+             "不加也不减，就是各模式原本算出来的结果。"),
+            ("quality", "精细优先",
+             "层高收 15%、外壁再慢 15%（不低于 60 mm/s）、填充改陀螺纹。" + "\n" +
+             "表面更平整、层间更结实，时间会长一些。"),
+        ]
+
+    def _current_pref(self) -> str:
+        getter = getattr(self, "cmb_pref", None)
+        if getter is None:
+            return "balanced"
+        return str(getter.currentData() or "balanced")
+
+    def _pref_hint_text(self, value: str) -> str:
+        node = (self.rules.get("print_pref") or {}).get(value) or {}
+        label = node.get("label") or value
+        note = node.get("note") or ""
+        if not note:
+            return "取向：平衡 —— 不改速度也不改精度。"
+        return f"取向：{label} —— {note}"
+
+    def _on_pref_changed(self) -> None:
+        if self._suppress:
+            return
+        if hasattr(self, "lbl_pref_hint"):
+            self.lbl_pref_hint.setText(self._pref_hint_text(self._current_pref()))
+        self._reoptimize()
+
     def _on_support_changed(self) -> None:
         if self._suppress:
             return
@@ -1803,6 +1858,7 @@ class MainWindow(QMainWindow):
                 ironing_choice=self._current_iron(),
                 ironing_auto=self._current_iron_auto(),
                 filament_mode=self._current_fil_mode(),
+                print_pref=self._current_pref(),
                 special_modes=self._current_special(),
                 bed_keep_temp=self._bed_keep_temp())
         except Exception:
