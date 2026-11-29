@@ -31,17 +31,19 @@
 - 视觉：底色 `#f4f6fb`、卡片圆角 14px、卡片标题降为小号标签、输入框统一加高、只有「开始优化」是实心蓝按钮、其余是浅蓝次级按钮；表头加深、滚动条变细、页签选中项变蓝加粗。
 - 结论卡高度改成**按文字实际需要自动撑开**（以前固定 196px，字号一放大就会截掉最后一行）。
 
-**4. 打印取向：有些东西不需要那么精密，只需要速度**
+**4. 速度优先：做成一档模式**
 
 - 反馈原话：「有些东西不需要那么精密，只需要速度」。
-- 做法：`③ 想怎么优化` 第一排加一个下拉，`速度优先` / `平衡`（默认）/ `精细优先`。它不是模式：模式回答「这一件该怎么打」，取向回答「速度跟精度换哪一头」，两者可以叠。
-- 速度档（`rules/BambuRules.json` 的 `print_pref.speed`，14 项）：层高 ×1.2、墙数 2、填充 ×0.6（最低 8%）、改 grid、顶壳 ×0.75 / 底壳 ×0.8（最低 3）、外壁 +25%、内壁 +35%、填充 +35%、内部实心 +30%、顶面 +20%、空驶 +15%、外壁/内壁加速度 +20%。
-- 精细档：层高 ×0.85（最低 0.08）、外壁 ×0.85（最低 60）、顶面 ×0.9、填充改 gyroid。
-- 代码位置：`core/rules_engine.py` 的「7.9 打印取向」层排在几何层之后、硬约束（机型上限/耗材体积流量）之前，所以提速顶不破物理上限；`band=False`，不参与「叠乘系数总闸」。已经是精细模式时选速度优先 → 按 `print_pref.meta.skip_on_quality_mode` 丢掉层高与墙数，只提速，并提示「只提速」。
-- 命令行：`python -m core.cli optimize x.3mf --pref speed`。
-- 实测（P2S/PLA/0.4/平衡模式）：平衡 层高 0.2、密度 15%、gyroid、外壁 170、估算指数 222.7；速度档 0.24 / 9% / grid / 208.3 / 200.4（约快 10%）；精细档 0.17 / 144.5 / 245.5。
+- 先做过一个独立的「取向」下拉（速度/平衡/精细），后来按用户要求撤掉——两处都能调速度，用户会混。现在它只是 `③ 想怎么优化` 里的一档单选：**强度优先 / 表面质量优先 / 均衡 / 速度优先 / 快速草稿 / 精细 / 超精细**。
+- 动作（`rules/BambuRules.json` 的 `modes.speed.ops`，14 项）：层高 ×1.2、墙数 2、填充 ×0.6（最低 8%）、改 grid、顶壳 ×0.75 / 底壳 ×0.8（最低 3）、外壁 +25%、内壁 +35%、填充 +35%、内部实心 +30%、顶面 +20%、空驶 +15%、外壁/内壁加速度 +20%。
+- 与「快速草稿」的区别：草稿只放大层高、填充不动；速度优先是「少层数 + 少料 + 全面提速」。
+- 代码侧（`core/modes.py`）：`MODE_FAMILY["speed"]="draft"`、`MODE_GROUP_MEMBERS["draft"]=("draft","speed")`、`MODE_UI_ORDER` 插在 balanced 之后、`MODE_HINT` 与 `MODE_BASE_FALLBACK["speed"]="balanced"` 补齐。同族的意义：形状层里「加厚墙层 / 提高填充密度」的建议会被 `DRAFT_DROP_KEYS` 丢掉，不会一加上去就白提速。
+- `time_budget_pct: 0`：速度优先档不允许比原工程更慢，时长回调只会减压不会减速度。
+- 提速仍要过 8a~8d 硬约束，顶不破机型上限与耗材体积流量；不动任何温度。
+- 实测（P2S/PLA/0.4）：均衡 层高 0.2、密度 15%、gyroid、外壁 170 → 速度优先 0.24 / 9% / grid / 208.3 → 快速草稿 0.24 / 15% / 200。
+- 命令行：`python -m core.cli optimize x.3mf -m speed`（原 `--pref` 参数已删）。
 
-**测试**：主套件 `374 passed, 2 skipped, 224 subtests`，界面级 `32 passed`（合计 406；v1.2 是 387 + 24）。v1.3 新增 `tests/test_print_pref.py`（9 条）+ `TestPrintPref`（3 条），以及支撑三条：`test_user_disabled_support_is_never_turned_on`、`test_user_disabled_wins_even_when_geometry_wants_support`、`test_small_overhang_area_needs_no_support`。
+**测试**：主套件 `376 passed, 2 skipped, 224 subtests`，界面级 `32 passed`（合计 408；v1.2 是 387 + 24）。v1.3 新增 `tests/test_speed_mode.py`（9 条）+ `TestSpeedMode`（3 条），以及支撑三条：`test_user_disabled_support_is_never_turned_on`、`test_user_disabled_wins_even_when_geometry_wants_support`、`test_small_overhang_area_needs_no_support`。
 
 ## v1.2（2026-11-26，当前版本）
 

@@ -1,8 +1,8 @@
-"""六档模式的专项测试。
+"""七档模式的专项测试。
 
-背景：模式扩展后一共六档——
+背景：模式扩展后一共七档——
     strength 强度优先 / quality 表面质量优先 / balanced 均衡模式
-    draft 快速草稿 / fine 精细 / ultrafine 超精细
+    speed 速度优先 / draft 快速草稿 / fine 精细 / ultrafine 超精细
 后三档是按官方过程预设的档位差分生成的：
     draft     ≈ 0.24mm Draft @BBL X1C
     fine      ≈ 0.12mm Fine @BBL X1C
@@ -33,7 +33,7 @@ from tools.make_sample_3mf import build_sample  # noqa: E402
 ENGINE = rules_engine.build_engine()
 RULES = ENGINE.rules
 
-ALL_MODES = ("strength", "quality", "balanced", "draft", "fine", "ultrafine")
+ALL_MODES = ("strength", "quality", "balanced", "speed", "draft", "fine", "ultrafine")
 
 
 class TestModeRegistry(unittest.TestCase):
@@ -62,6 +62,7 @@ class TestModeRegistry(unittest.TestCase):
         self.assertEqual(modes_reg.family("ultrafine"), "precision")
         self.assertEqual(modes_reg.family("draft"), "draft")
         self.assertEqual(modes_reg.family("balanced"), "balanced")
+        self.assertEqual(modes_reg.family("speed"), "draft")
         self.assertEqual(modes_reg.family("不存在的模式"), "balanced")
 
     def test_quality_family_contains_fine_modes(self):
@@ -73,6 +74,7 @@ class TestModeRegistry(unittest.TestCase):
     def test_base_fallback(self):
         self.assertEqual(modes_reg.MODE_BASE_FALLBACK["draft"], "balanced")
         self.assertEqual(modes_reg.MODE_BASE_FALLBACK["fine"], "quality")
+        self.assertEqual(modes_reg.MODE_BASE_FALLBACK["speed"], "balanced")
         self.assertEqual(modes_reg.MODE_BASE_FALLBACK["ultrafine"], "quality")
 
 

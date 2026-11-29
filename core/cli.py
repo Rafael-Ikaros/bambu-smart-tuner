@@ -138,7 +138,6 @@ def _do_optimize(path: Path, a, engine, overlay: dict | None, rules) -> tuple[th
         ironing_choice=getattr(a, "ironing", "keep"),
         ironing_auto=not getattr(a, "no_iron_auto", False),
         filament_mode=getattr(a, "filament_mode", "file"),
-        print_pref=getattr(a, "pref", "balanced"),
         special_modes=_parse_special(getattr(a, "special", None)),
         bed_keep_temp=bed_keep)
     return proj, det, res, profile
@@ -389,7 +388,7 @@ def main(argv: list[str] | None = None) -> int:
     def add_opt_args(p):
         p.add_argument("-m", "--mode", default="balanced",
                        choices=("strength", "quality", "balanced",
-                                "draft", "fine", "ultrafine"))
+                                "speed", "draft", "fine", "ultrafine"))
         p.add_argument("-o", "--out", default=None, help="输出 3mf 路径")
         p.add_argument("--printer", default=None, help="覆盖机型 key，如 X1C/P1S/A1mini")
         p.add_argument("--filament", default=None, help="覆盖耗材族，如 PLA/PETG/ABS/ASA/TPU")
@@ -418,9 +417,6 @@ def main(argv: list[str] | None = None) -> int:
                        help="熨烫参数不自动算，只改熨烫类型")
         p.add_argument("--filament-mode", choices=("keep", "file", "new"), default="file",
                        help="耗材页：keep=一个字不写 / file=写进当前耗材 / new=另存为「原名+优化」")
-        p.add_argument("--pref", choices=("speed", "balanced", "quality"), default="balanced",
-                       help="打印取向：speed=要快（层高放大/墙少/填充少/提速），"
-                            "balanced=不加不减（默认），quality=要细")
         p.add_argument("--special", action="append", metavar="KEY=VALUE",
                        help="手动指定其他页的特殊模式，可重复，如 --special spiral_mode=1")
         p.add_argument("--md", nargs="?", const="auto", default=None,

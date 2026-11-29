@@ -103,10 +103,6 @@ class OptResult:
     ironing_choice: str = "keep"
     #: 用户手动指定的特殊模式说明（一项一行）
     special_notes: list[str] = field(default_factory=list)
-    #: 打印取向（speed / balanced / quality）与它的说明
-    print_pref: str = "balanced"
-    print_pref_label: str = ""
-    print_pref_note: str = ""
     #: 耗材页处理方式（keep / file / new）与说明
     filament_mode: str = "file"
     filament_note: str = ""
@@ -304,7 +300,6 @@ class RulesEngine:
                  ironing_choice: str = "keep",
                  ironing_auto: bool = True,
                  filament_mode: str = "file",
-                 print_pref: str = "balanced",
                  special_modes: dict | None = None) -> OptResult:
         """filament_overlay：来自 Bambu Studio 用户预设的覆盖层（bambu_profiles.to_overlay）。
         model_profile：core.model_analysis.ModelProfile，按模型形状做最后一层微调。
@@ -326,8 +321,6 @@ class RulesEngine:
         filament_mode：耗材页怎么写 keep / file / new。keep = 耗材页一个字节都不写；
                        new = 参数照写，另外把耗材名改成「原名 + 优化」（Studio 里另存即得新预设）。
         special_modes：{参数键: 值}，用户在「特殊模式」里手动选的项；未出现的键一律不动。
-        print_pref：打印取向 speed / balanced / quality。只换「速度与精度」这一头，
-                    排在几何微调之后、硬约束之前（所以提速不会突破机型上限与体积流量）。
         """
         pnode = self.printer(printer_key)
         fnode = self.filament(filament_key)
@@ -350,9 +343,6 @@ class RulesEngine:
         self._ironing_rows = []
         self._ironing_note = ""
         self._special_notes = []
-        self._pref_key = "balanced"
-        self._pref_label = ""
-        self._pref_note = ""
         self._filament_note = ""
         self._project_for_plate = current
         # 热端流量类型：UI 传了就用传的，没传就按工程自动识别
@@ -860,48 +850,6 @@ class RulesEngine:
         except Exception as exc:
             warnings.append(f"墙参数一致性检查失败（已跳过）：{exc}")
 
-        # ---- 7.9：打印取向（速度优先 / 平衡 / 精细优先）
-        # 反馈原话：「有些东西不需要那么精密，只需要速度」。
-        # 取向不是模式：模式回答「这一件该怎么打」，取向回答「速度和精度换哪一头」。
-        # 放在几何微调之后、硬约束之前 —— 几何层该给的精度照给，随后按取向统一提速/降速，
-        # 最后仍要过 8a~8d，所以「速度优先」不会写出超过机型上限或体积流量的值。
-        try:
-            _want_pref = (print_pref or "balanced").lower()
-            _pref_all = self.rules.get("print_pref") or {}
-            _pnode = _pref_all.get(_want_pref)
-            if not isinstance(_pnode, dict):
-                warnings.append(f"未知打印取向「{print_pref}」，已按平衡处理。")
-                _want_pref = "balanced"
-                _pnode = _pref_all.get("balanced") or {}
-            _pmeta = _pref_all.get("meta") or {}
-            _pops = dict(_pnode.get("ops") or {})
-            if _pops:
-                _skip = set(_pmeta.get("skip_on_quality_mode") or ())
-                if _want_pref == "speed" and _skip and mode_key in modes_registry.group_members("quality"):
-                    _dropped = sorted(set(_pops) & _skip)
-                    for _k in _dropped:
-                        _pops.pop(_k, None)
-                    if _dropped:
-                        notes.append(
-                            "打印取向：模式是精细/超精细档，层高与墙数按模式走（不为了快牺牲精度），"
-                            "本档只提速。")
-                if _pops:
-                    self._apply_ops(values, reasons, _pops,
-                                    f"打印取向（{_pnode.get('label', _want_pref)}）",
-                                    warnings, allow_preserve=False,
-                                    respect_locked=False, band=False)
-                    # 取向是「作者意图」而非「在别人结果上打折」，不参与叠乘总闸
-                    for _k in _pops:
-                        if _k in values:
-                            self._sources[_k] = f"打印取向（{_pnode.get('label', _want_pref)}）"
-            self._pref_key = _want_pref
-            self._pref_label = str(_pnode.get("label") or _want_pref)
-            self._pref_note = str(_pnode.get("note") or "")
-            if _want_pref != "balanced" and self._pref_note:
-                notes.append(f"打印取向「{self._pref_label}」：{self._pref_note}")
-        except Exception as exc:            # 取向层出错不能影响主流程
-            warnings.append(f"打印取向处理失败（已跳过）：{exc}")
-
         # ---- 8a：参数自身合法区间
         self._clamp_schema(values, reasons, warnings)
         # ---- 8b：喷嘴相关收紧（层高 / 线宽）
@@ -1094,9 +1042,6 @@ class RulesEngine:
             ironing_choice=(ironing_choice or "keep"),
             special_notes=list(self._special_notes),
             filament_mode=_fil_mode,
-            print_pref=self._pref_key,
-            print_pref_label=self._pref_label,
-            print_pref_note=self._pref_note,
             filament_note=self._filament_note,
             room_note=self._room_note,
             thermal=self._thermal_text,

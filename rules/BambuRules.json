@@ -1473,6 +1473,59 @@
       },
       "time_budget_pct": null,
       "time_budget_note": "超精细档不设时长上限"
+    },
+    "speed": {
+      "label": "速度优先",
+      "desc": "层高放大一档、墙数降到 2、填充降到 60%（最低 8%）并改 grid、顶/底壳各减一层，外壁/内壁/填充/实心/顶面/空驶全部提速 15%~35%，外壁与内壁加速度 +20%。只换速度，不追求表面质量；适合摆件、工具盒、试装配件。",
+      "ops": {
+        "layer_height": {
+          "mul": 1.2
+        },
+        "wall_loops": {
+          "set": 2
+        },
+        "sparse_infill_density": {
+          "mul": 0.6,
+          "min": 8
+        },
+        "sparse_infill_pattern": {
+          "set": "grid"
+        },
+        "top_shell_layers": {
+          "mul": 0.75,
+          "min": 3
+        },
+        "bottom_shell_layers": {
+          "mul": 0.8,
+          "min": 3
+        },
+        "outer_wall_speed": {
+          "mul": 1.25
+        },
+        "inner_wall_speed": {
+          "mul": 1.35
+        },
+        "sparse_infill_speed": {
+          "mul": 1.35
+        },
+        "internal_solid_infill_speed": {
+          "mul": 1.3
+        },
+        "top_surface_speed": {
+          "mul": 1.2
+        },
+        "travel_speed": {
+          "mul": 1.15
+        },
+        "outer_wall_acceleration": {
+          "mul": 1.2
+        },
+        "inner_wall_acceleration": {
+          "mul": 1.2
+        }
+      },
+      "time_budget_pct": 0,
+      "time_budget_note": "速度优先档不允许比原工程更慢（涨幅上限 0%），回调只会减压不会减速度"
     }
   },
   "interactions": [
@@ -4889,108 +4942,6 @@
       "help": "先内后外时外壁靠内壁支撑，表面更平整（默认）。"
     }
   ],
-  "print_pref": {
-    "meta": {
-      "desc": "打印取向：同一个模型，可以要快，也可以要细。这一档只决定「速度与精度的取舍」，在机型/耗材/模式/几何微调之上、硬约束之前生效，改的是层高、墙数、填充和几档速度，不动材料温度。",
-      "howto": "嫌慢就把 speed 里的 mul 调大、layer_height 的 mul 调高；要更细就用 quality。想彻底不管取向，选 balanced（一项都不改）。",
-      "keys": [
-        "layer_height",
-        "wall_loops",
-        "sparse_infill_density",
-        "sparse_infill_pattern",
-        "top_shell_layers",
-        "bottom_shell_layers",
-        "outer_wall_speed",
-        "inner_wall_speed",
-        "sparse_infill_speed",
-        "internal_solid_infill_speed",
-        "top_surface_speed",
-        "travel_speed",
-        "outer_wall_acceleration",
-        "inner_wall_acceleration"
-      ],
-      "skip_on_quality_mode": [
-        "layer_height",
-        "wall_loops"
-      ]
-    },
-    "speed": {
-      "label": "速度优先",
-      "note": "层高放大 20%、墙收到 2 圈、填充减到六成并改直线网格、壳层各减一层，各档速度上浮 20%~35%（仍受机型上限和体积流量约束）。表面会比精细档粗一些，件能站住、能拆就行。",
-      "ops": {
-        "layer_height": {
-          "mul": 1.2
-        },
-        "wall_loops": {
-          "set": 2
-        },
-        "sparse_infill_density": {
-          "mul": 0.6,
-          "min": 8
-        },
-        "sparse_infill_pattern": {
-          "set": "grid"
-        },
-        "top_shell_layers": {
-          "mul": 0.75,
-          "min": 3
-        },
-        "bottom_shell_layers": {
-          "mul": 0.8,
-          "min": 3
-        },
-        "outer_wall_speed": {
-          "mul": 1.25
-        },
-        "inner_wall_speed": {
-          "mul": 1.35
-        },
-        "sparse_infill_speed": {
-          "mul": 1.35
-        },
-        "internal_solid_infill_speed": {
-          "mul": 1.3
-        },
-        "top_surface_speed": {
-          "mul": 1.2
-        },
-        "travel_speed": {
-          "mul": 1.15
-        },
-        "outer_wall_acceleration": {
-          "mul": 1.2
-        },
-        "inner_wall_acceleration": {
-          "mul": 1.2
-        }
-      }
-    },
-    "balanced": {
-      "label": "平衡（默认）",
-      "note": "不额外提速也不额外降速，就是各模式原本算出来的结果。",
-      "ops": {}
-    },
-    "quality": {
-      "label": "精细优先",
-      "note": "层高收 15%、外壁再慢 15%（不低于 60 mm/s）、填充改陀螺纹，换更好的表面和层间结合，时间会长一些。",
-      "ops": {
-        "layer_height": {
-          "mul": 0.85,
-          "min": 0.08
-        },
-        "outer_wall_speed": {
-          "mul": 0.85,
-          "min": 60
-        },
-        "top_surface_speed": {
-          "mul": 0.9
-        },
-        "sparse_infill_pattern": {
-          "set": "gyroid"
-        }
-      }
-    }
-  },
   "thermal": {
     "说明": "热床温度与风速：按耗材、板子类型、室温三个维度推导，写入 3mf。",
     "plate_baseline": {

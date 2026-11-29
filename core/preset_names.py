@@ -250,6 +250,11 @@ def remap(name: str, printer_settings_id: str, kind: str = "process",
     先按「同前缀」（同层高/同质量/同耗材）找，找不到再退到同层高的 Standard，
     最后退到这台机器上任意一个兼容预设。都不行返回 None。
     """
+    # 工程里没写预设名（有些第三方/手工拼出来的 3mf 就没有 print_settings_id）：
+    # 不能「挑一个」，那是凭空改工艺档 —— 实测会挑到 0.08mm Extra Fine，
+    # 层高却是 0.24，Studio 里一打开就自相矛盾。这种情况一律不动。
+    if not str(name or "").strip():
+        return None
     data = index(root)
     items = [i for i in (data.get(kind) or []) if i["compat"]]
     if not items:

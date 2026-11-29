@@ -23,6 +23,7 @@
     draft      快速草稿
     fine       精细
     ultrafine  超精细
+    speed      速度优先（v1.3 第四条反馈：「有些东西不需要那么精密，只需要速度」）
 """
 
 from __future__ import annotations
@@ -36,6 +37,8 @@ MODE_FAMILY: dict[str, str] = {
     "strength": "strength",
     "quality": "quality",
     "draft": "draft",
+    # 速度优先与快速草稿同族：形状层加厚墙层/提高密度的建议一律不适用
+    "speed": "draft",
     "fine": "precision",
     "ultrafine": "precision",
 }
@@ -46,13 +49,13 @@ MODE_GROUP_MEMBERS: dict[str, tuple[str, ...]] = {
     "quality": ("quality", "fine", "ultrafine"),
     "precision": ("fine", "ultrafine"),
     "balanced": ("balanced", "draft"),
-    "draft": ("draft",),
+    "draft": ("draft", "speed"),
     "strength": ("strength",),
 }
 
 #: 界面上的显示顺序（规则库里 modes 节点的书写顺序不决定这个）。
 MODE_UI_ORDER: tuple[str, ...] = (
-    "strength", "quality", "balanced", "draft", "fine", "ultrafine",
+    "strength", "quality", "balanced", "speed", "draft", "fine", "ultrafine",
 )
 
 #: 界面提示文案（规则库 modes.*.desc 优先，这里是兜底）。
@@ -61,6 +64,7 @@ MODE_HINT: dict[str, str] = {
     "quality": "更小层高 / 降外壁速度 / 精细加速度与 Z 对齐，压振纹与层纹，外观优先。",
     "balanced": "强度与外观折中，填充与速度只做小幅调整，打印时长基本不变。",
     "draft": "层高放大到 0.24 mm、内壁与填充提速、支撑判定放宽到 35°，只求快出件。",
+    "speed": "层高再放大一档、墙数 2、填充减到 60%、改 grid、各项速度 +15%~35%，只换速度不管表面。",
     "fine": "层高压到 0.12 mm、内壁与填充提速、悬垂降速、支撑判定收紧到 20°。",
     "ultrafine": "层高压到 0.08 mm、顶底壳层加厚、支撑判定收紧到 15°，外观拉满。",
 }
@@ -69,6 +73,7 @@ MODE_HINT: dict[str, str] = {
 #: 精细/超精细继承质量档（都在意外观）；快速草稿继承均衡档（不折腾强度）。
 MODE_BASE_FALLBACK: dict[str, str] = {
     "draft": "balanced",
+    "speed": "balanced",
     "fine": "quality",
     "ultrafine": "quality",
 }

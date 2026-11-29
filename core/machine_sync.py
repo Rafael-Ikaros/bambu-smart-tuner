@@ -160,7 +160,15 @@ def plan(rules: dict, printer_key: str, *, nozzle: float = 0.4,
         cur_var = str(cur.get("printer_variant") or "").strip()
         want = f"{float(nozzle):g}"
         same_noz = cur_noz is not None and abs(cur_noz - float(nozzle)) < 1e-6
-        same_var = (not cur_var) or cur_var == want
+        # printer_variant 在工程里是 "0.40"，界面给的是 "0.4" —— 必须按数字比，
+        # 否则同一台机器同一喷嘴也会被判成「喷嘴变了」，写一堆无意义的同步记录。
+        if not cur_var:
+            same_var = True
+        else:
+            try:
+                same_var = abs(float(cur_var) - float(nozzle)) < 1e-6
+            except (TypeError, ValueError):
+                same_var = cur_var == want
         if same_noz and same_var:
             out.notes.append(
                 f"机型同步：界面选的机型与工程里识别到的相同（{printer_key}），"

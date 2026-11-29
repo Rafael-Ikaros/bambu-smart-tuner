@@ -82,6 +82,21 @@ class TestMachineSync(unittest.TestCase):
         self.assertNotIn("printer_model", plan.ops)
         self.assertNotIn("printer_settings_id", plan.ops)
 
+    def test_same_printer_variant_040_is_not_a_change(self):
+        """工程里 printer_variant 是 "0.40"，界面给 0.4 —— 按数字比，不算换喷嘴。"""
+        plan = machine_sync.plan(
+            self.rules, "X1C", nozzle=0.4, detected_key="X1C",
+            current={"nozzle_diameter": ["0.4"], "printer_variant": "0.40",
+                     "printer_settings_id": "Bambu Lab X1 Carbon 0.4 nozzle"})
+        self.assertEqual(plan.ops, {})
+        self.assertTrue(any("保持原样" in n for n in plan.notes))
+
+    def test_missing_preset_name_is_not_invented(self):
+        """工程里没有 print_settings_id 时不能凭空挑一个（实测会挑到 0.08mm Extra Fine）。"""
+        from core import preset_names
+        self.assertIsNone(preset_names.remap("", "Bambu Lab X1 Carbon 0.4 nozzle", "process"))
+        self.assertIsNone(preset_names.remap(None, "Bambu Lab X1 Carbon 0.4 nozzle", "process"))
+
     def test_area_points_format(self):
         self.assertEqual(machine_sync._area_points([256, 256, 256]),
                          ["0x0", "256x0", "256x256", "0x256"])

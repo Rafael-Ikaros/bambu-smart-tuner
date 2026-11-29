@@ -153,11 +153,7 @@ def _speed_sentence(result) -> str:
     tail = ""
     if flow_hit and cap:
         tail = f"（内壁/填充被体积流量上限 {cap:.0f} mm³/s 压着，想更快就换高流量热端或降层高）"
-    pref = str(getattr(result, "print_pref", "") or "")
-    pref_txt = ""
-    if pref and pref != "balanced":
-        pref_txt = f"取向「{getattr(result, 'print_pref_label', '') or pref}」，"
-    return "速度：" + pref_txt + "，".join(bits) + tail + "。"
+    return "速度：" + "，".join(bits) + tail + "。"
 
 
 def _adhesion_sentence(result) -> str:
