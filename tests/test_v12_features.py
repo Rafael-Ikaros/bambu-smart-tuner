@@ -104,6 +104,51 @@ class TestMachineSync(unittest.TestCase):
                          ["0x0", "180.5x0", "180.5x180", "0x180"])
 
 
+class TestForeignProcessPreset(unittest.TestCase):
+    """社区反馈：「打印机选择 P3C 为啥会变成 A1？」
+
+    工程里的 `print_settings_id` 是上一台机器留下的（`0.20mm Standard @BBL A1`），
+    机型没变时原来直接「机器页保持原样」，Studio 工艺页就一直显示 A1。
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        cls.rules = load_rules()
+
+    def test_foreign_preset_is_renamed_when_printer_unchanged(self):
+        cur = {"printer_model": "Bambu Lab P3C",
+               "printer_settings_id": "Bambu Lab P3C 0.4 nozzle",
+               "printer_variant": "0.4", "nozzle_diameter": ["0.4"],
+               "print_settings_id": "0.20mm Standard @BBL A1"}
+        plan = machine_sync.plan(self.rules, "P3C", nozzle=0.4,
+                                 detected_key="P3C", current=cur)
+        self.assertEqual(plan.ops.get("print_settings_id"),
+                         "0.20mm Standard @BBL P3C")
+        self.assertIn("Bambu Lab P3C 0.4 nozzle",
+                      plan.ops.get("print_compatible_printers", ""))
+        self.assertTrue(any("别的机型" in n for n in plan.notes))
+
+    def test_local_preset_of_same_machine_is_kept(self):
+        cur = {"printer_model": "Bambu Lab P2S",
+               "printer_settings_id": "Bambu Lab P2S 0.4 nozzle",
+               "printer_variant": "0.4", "nozzle_diameter": ["0.4"],
+               "print_settings_id": "0.20mm Standard @BBL P2S"}
+        plan = machine_sync.plan(self.rules, "P2S", nozzle=0.4,
+                                 detected_key="P2S", current=cur)
+        self.assertNotIn("print_settings_id", plan.ops)
+
+    def test_maker_code_and_rename(self):
+        from core import preset_names
+        self.assertEqual(preset_names.maker_code("Bambu Lab P3C"), "P3C")
+        self.assertEqual(preset_names.maker_code("Bambu Lab A1 mini"), "A1M")
+        self.assertEqual(preset_names.maker_code("P2S"), "P2S")
+        self.assertEqual(preset_names.preset_machine_code("0.20mm Standard @BBL A1"), "A1")
+        self.assertIsNone(preset_names.rename_for_machine("多彩屋petg", "P3C"))
+        self.assertEqual(
+            preset_names.rename_for_machine("0.16mm Optimal @BBL A1", "P3C"),
+            "0.16mm Optimal @BBL P3C")
+
+
 class TestSeamPlan(unittest.TestCase):
     def test_disabled(self):
         p = seam_plan.plan(FakeProfile(circle=1.0), enabled=False)

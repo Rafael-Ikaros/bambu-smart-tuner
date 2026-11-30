@@ -121,6 +121,53 @@ def _num(v: Any) -> float | None:
         return None
 
 
+def _align_process_preset(plan: "MachinePlan", cur: dict, label: str,
+                          nozzle_txt: str) -> None:
+    """工艺预设名必须属于当前这台机器，否则 Studio 工艺页会显示成别家的。
+
+    社区反馈：「打印机选择 P3C 为啥会变成 A1？」——机型没变时本模块原本直接
+    「机器页保持原样」返回，而工程里的 `print_settings_id` 是
+    `0.20mm Standard @BBL A1`（从别人工程/上一台机器带过来的），于是旧名字被
+    原样留在文件里，Studio 打开后工艺页显示 A1、参数按 A1 的预设继承。
+    """
+    psid = f"{label} {nozzle_txt} nozzle"
+    cur_name = str(cur.get("print_settings_id") or "").strip()
+    if not cur_name:
+        return
+    try:
+        from . import preset_names
+        want_code = preset_names.maker_code(label)
+        have_code = preset_names.preset_machine_code(cur_name)
+        ok = preset_names.compatible(cur_name, psid, "process")
+    except Exception:                              # noqa: BLE001 - 没装 Studio 就不判
+        return
+    if ok and (not have_code or not want_code or have_code == want_code):
+        return
+    new_name = None
+    try:
+        new_name = preset_names.remap(cur_name, psid, "process")
+    except Exception:                              # noqa: BLE001
+        new_name = None
+    if not new_name:
+        try:
+            new_name = preset_names.rename_for_machine(cur_name, label)
+        except Exception:                          # noqa: BLE001
+            new_name = None
+    if not new_name or new_name == cur_name:
+        plan.warnings.append(
+            f"工程里的工艺预设是「{cur_name}」，不属于 {label}；"
+            "本机也没有能替换的同层高预设，Studio 打开后工艺页会继续显示这个旧名字。"
+            f"想彻底干净：在 Studio 里给 {label} 新建一份工艺预设，再重新生成一次。")
+        return
+    plan.ops["print_settings_id"] = new_name
+    if cur.get("default_print_profile"):
+        plan.ops["default_print_profile"] = new_name
+    plan.ops["print_compatible_printers"] = json.dumps([psid], ensure_ascii=False)
+    plan.notes.append(
+        f"机型同步：工程里的工艺预设「{cur_name}」是别的机型的，"
+        f"已换成「{new_name}」（不改的话 Studio 工艺页会一直显示上一个机型）。")
+
+
 def plan(rules: dict, printer_key: str, *, nozzle: float = 0.4,
          detected_key: str = "", current: dict | None = None,
          enabled: bool = True) -> MachinePlan:
@@ -146,6 +193,19 @@ def plan(rules: dict, printer_key: str, *, nozzle: float = 0.4,
         return out
 
     label = str(node.get("label") or printer_key)
+
+    # 本机 Studio 有没有这台机器的机器预设：没有的话，Studio 打开这个 3mf 会
+    # 退回它自己的默认机器（常见是第一台 A1），用户看到的就是「选 P3C 变成 A1」。
+    try:
+        from . import preset_names
+        if not preset_names.machine_known(f"{label} {float(nozzle):g} nozzle"):
+            out.warnings.append(
+                f"本机 Studio 里没有「{label} {float(nozzle):g} nozzle」这台机器的预设。"
+                "Studio 打开这个 3mf 时找不到对应机器，会退回它列表里的第一台"
+                "（通常是 A1），这不是文件里写错机型 —— 先在 Studio 里添加/更新这台机器的"
+                "配置，再打开就不会跳。")
+    except Exception:                              # noqa: BLE001 - 判断不了就不提示
+        pass
 
     if detected_key and printer_key == detected_key:
         # 同一台机器也**不能直接不管**：喷嘴换了却没同步机器页时，
@@ -173,6 +233,7 @@ def plan(rules: dict, printer_key: str, *, nozzle: float = 0.4,
             out.notes.append(
                 f"机型同步：界面选的机型与工程里识别到的相同（{printer_key}），"
                 f"喷嘴 {want} mm 也一致，机器页保持原样不动。")
+            _align_process_preset(out, cur, label, want)
             return out
         # 只补喷嘴相关的键，别的机器参数一个都不碰
         out.ops["printer_settings_id"] = f"{label} {want} nozzle"
@@ -272,6 +333,23 @@ def plan(rules: dict, printer_key: str, *, nozzle: float = 0.4,
     except Exception:                              # noqa: BLE001 - 没装 Studio 就不换
         proc_new = fil_new = None
         compat = []
+    # 本机没有这台机器的工艺预设（新机型还没装进 Studio）时，remap 必然返回 None。
+    # 那就退一步：只把名字里的机型后缀换掉，别把上一个机型的预设名留在文件里 ——
+    # 社区反馈「打印机选 P3C，工艺页却显示 @BBL A1」就是这么来的。
+    if not proc_new:
+        try:
+            from . import preset_names
+            renamed = preset_names.rename_for_machine(
+                cur.get("print_settings_id"), label)
+        except Exception:                          # noqa: BLE001
+            renamed = None
+        if renamed and renamed != str(cur.get("print_settings_id") or "").strip():
+            proc_new = renamed
+            out.warnings.append(
+                f"本机 Studio 里没有 {label} 认的、同层高的工艺预设，"
+                f"已把工艺预设名从「{cur.get('print_settings_id')}」改成「{renamed}」。"
+                "Studio 打开后会把它显示成「自定义」（参数仍是文件里的值，不影响切片），"
+                "想要系统预设：在 Studio 里给这台机器新建一份，或先装这台机器的配置文件。")
     if proc_new:
         out.ops["print_settings_id"] = proc_new
         if cur.get("default_print_profile"):

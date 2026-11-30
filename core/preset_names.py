@@ -34,10 +34,14 @@ from typing import Any
 
 __all__ = ["index", "compatible", "compat_of", "remap", "nozzle_of", "machine_settings_id",
            "is_user_preset", "user_presets", "user_preset_dirs", "preset_values",
-           "user_preset_values",
-           "compat_problem"]
+           "user_preset_values", "compat_problem",
+           "maker_code", "preset_machine_code", "rename_for_machine", "machine_known"]
 
 _CACHE_NAME = "preset_names.json"
+
+#: 产品代号和 Studio 预设后缀写法不一致的那几台（后缀形如 `0.20mm Standard @BBL ???`）
+_CODE_FIX = {"A1mini": "A1M", "A1 mini": "A1M", "A1Mini": "A1M",
+             "X1Carbon": "X1C", "X1 Carbon": "X1C"}
 
 
 def _root(extra: str = "") -> str:
@@ -268,6 +272,70 @@ def _base_prefix(name: str) -> str:
     if "@" in text:
         return text.split("@", 1)[0].strip()
     return text
+
+
+def maker_code(label: str) -> str:
+    """`Bambu Lab P3C` → `P3C`；`Bambu Lab A1 mini` → `A1M`。"""
+    text = str(label or "").strip()
+    if text.lower().startswith("bambu lab "):
+        text = text[len("bambu lab "):]
+    text = text.strip()
+    if not text:
+        return ""
+    compact = text.replace(" ", "")
+    return _CODE_FIX.get(text) or _CODE_FIX.get(compact) or compact
+
+
+def preset_machine_code(name: str) -> str:
+    """`0.20mm Standard @BBL A1` → `A1`；没有 `@` 后缀返回空串。"""
+    text = str(name or "").strip()
+    if "@" not in text:
+        return ""
+    tail = text.split("@", 1)[1].strip()
+    if tail.upper().startswith("BBL "):
+        tail = tail[4:].strip()
+    return tail
+
+
+def rename_for_machine(name: str, label: str) -> str | None:
+    """把预设名里的机型后缀换成目标机型；换不了（没有 `@` 后缀）返回 None。
+
+    为什么需要：工程里的 `print_settings_id` 可能是上一台机器留下来的
+    （`0.20mm Standard @BBL A1`）。机型换成 P3C 之后，如果本机恰好没有
+    「P3C 认的、同层高」的预设可 remap，旧名字就会被原样留在文件里 ——
+    Studio 打开后工艺页显示的是 A1 的预设名，用户看到的就是
+    「我选的是 P3C，怎么变成 A1 了」。
+    """
+    code = maker_code(label)
+    text = str(name or "").strip()
+    # 没有 `@BBL xxx` 后缀的名字（用户自建、第三方自定义）不猜后缀，原样不动
+    if not code or "@" not in text:
+        return None
+    base = _base_prefix(text)
+    if not base:
+        return None
+    return f"{base} @BBL {code}"
+
+
+def machine_known(printer_settings_id: str, root: str = "") -> bool:
+    """本机 Studio 有没有这台机器的预设（没有的话 Studio 打开会退回别的机器）。"""
+    want = str(printer_settings_id or "").strip()
+    if not want:
+        return False
+    dirs = []
+    inst = _root(root)
+    if inst:
+        dirs.append(os.path.join(inst, "resources", "profiles", "BBL", "machine"))
+    dirs.extend(user_preset_dirs("machine"))
+    for folder in dirs:
+        if not os.path.isdir(folder):
+            continue
+        try:
+            if f"{want}.json" in os.listdir(folder):
+                return True
+        except OSError:
+            continue
+    return False
 
 
 def compatible(name: str, printer_settings_id: str, kind: str = "process",

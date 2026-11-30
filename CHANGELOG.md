@@ -61,7 +61,13 @@
 - `core/preset_names.py` 新增 `preset_values(name, kind)`（系统预设也能解析）。`core/preset_diff.py::align_filament_identity` 增加一条判据：工程里的值若等于**基础预设**（`default_filament_profile`）的值，也算过期 → 用自己的预设值覆盖。这一条正是「工程里留着 Generic 的 0.98、预设是 0.93」的解法。
 - UI：保存后日志直接打印自检结论（`ui/main_window.py::_filament_selfcheck`）。
 
-**测试**：主套件 `392 passed, 2 skipped, 224 subtests`，界面级 `35 passed`（合计 420；v1.2 是 387 + 24）。v1.3 新增 `tests/test_speed_mode.py`（9 条）+ `TestSpeedMode`（3 条），以及支撑三条：`test_user_disabled_support_is_never_turned_on`、`test_user_disabled_wins_even_when_geometry_wants_support`、`test_small_overhang_area_needs_no_support`。
+**7. 修「选 P3C 却显示成 @BBL A1」**
+
+- 根因：`print_settings_id` 是上一台机器留下的，机型没变 → `machine_sync.plan` 直接「机器页保持原样」，旧预设名原样写进输出；Studio 工艺页据此显示别家预设。
+- `core/preset_names.py` 新增 `maker_code` / `preset_machine_code` / `rename_for_machine` / `machine_known`；`core/machine_sync.py` 新增 `_align_process_preset()`（同机型分支也会校验并纠正），换机型分支在 `remap` 失败时退化为「改后缀」并给 warning；本机没有该机器预设时额外警告「Studio 会退回列表第一台」。
+- 测试：`tests/test_v12_features.py::TestForeignProcessPreset`（3 条）。
+
+**测试**：主套件 `395 passed, 2 skipped, 224 subtests`，界面级 `35 passed`（合计 420；v1.2 是 387 + 24）。v1.3 新增 `tests/test_speed_mode.py`（9 条）+ `TestSpeedMode`（3 条），以及支撑三条：`test_user_disabled_support_is_never_turned_on`、`test_user_disabled_wins_even_when_geometry_wants_support`、`test_small_overhang_area_needs_no_support`。
 
 ## v1.2（2026-11-26，当前版本）
 
