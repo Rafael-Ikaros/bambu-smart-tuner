@@ -63,7 +63,8 @@ def _same_num(a, b) -> bool:
     return str(a).strip() == str(b).strip()
 
 
-from core import (bambu_profiles, brief, detector, filament_write, hardware, hotend,
+from core import (bambu_profiles, brief, detector, filament_check, filament_write, hardware,
+                  hotend,
                   ironing, machine_sync, model_analysis,
                   modes as modes_reg, preset_diff, preset_names, report, rules_engine,
                   safety, schema, scope, seam_plan, shape_rules, slice_check, special,
@@ -2198,6 +2199,8 @@ class MainWindow(QMainWindow):
         if self._current_fil_mode() == "keep":
             self._log("· 你选了「不改耗材页」：热床温度、风速、喷头温度等耗材页的键一个都没写。", "info")
         self._log(self._filament_dialog_hint(), "info")
+        for line in self._filament_selfcheck(dict(self.project.settings)):
+            self._log(line, "info")
         if self.result.ironing:
             self._log("· " + self.result.ironing)
         for n in getattr(self.result, "special_notes", []) or []:
@@ -2222,6 +2225,13 @@ class MainWindow(QMainWindow):
             f"已另存：\n{out}\n\n写入 {len(written)} 项参数。\n"
             "用 Bambu Studio 打开这个新文件，直接切片即可。\n"
             "原工程文件没有被修改。")
+
+    def _filament_selfcheck(self, settings: dict) -> list[str]:
+        """保存后打印「工程值 vs 本机预设值」的自检，直接说 Studio 会显示什么。"""
+        try:
+            return filament_check.diagnose(dict(settings))
+        except Exception:                                  # noqa: BLE001 - 自检不该挡住保存
+            return []
 
     def _filament_dialog_hint(self) -> str:
         """Studio 打开工程时会问「保存 / 丢弃」，这一句讲清楚点哪个。

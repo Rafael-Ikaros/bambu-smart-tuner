@@ -60,6 +60,28 @@ class TestAlignFilamentIdentity(unittest.TestCase):
             self.assertEqual(preset_diff.align_filament_identity(settings, "别人的耗材"), [])
         self.assertEqual(json.loads(settings["filament_flow_ratio"]), ["1"] * 3)
 
+    def test_generic_preset_cached_value_is_replaced(self):
+        """反馈原话那种情况：工程里留着通用料的 0.98，用户预设是 0.93。"""
+        settings = self._settings("0.98")
+        settings["default_filament_profile"] = json.dumps(["Generic PLA @BBL P2S"])
+        base = {"filament_flow_ratio": ["0.98"]}
+        user = {"filament_flow_ratio": ["0.93", "0.93"]}
+        with mock.patch.object(preset_names, "user_preset_values", return_value=user),                 mock.patch.object(preset_names, "preset_values", return_value=base):
+            notes = preset_diff.align_filament_identity(settings, "多彩屋petg")
+        self.assertTrue(any("filament_flow_ratio" in n for n in notes),
+                        "工程里是通用预设的值时也要对齐")
+        self.assertEqual(json.loads(settings["filament_flow_ratio"]), ["0.93"] * 3)
+
+    def test_user_value_equal_to_base_is_kept_when_preset_same(self):
+        """工程值 = 通用值 = 预设值：谁也不用动。"""
+        settings = self._settings("0.95")
+        settings["default_filament_profile"] = json.dumps(["Generic PLA @BBL P2S"])
+        base = {"filament_flow_ratio": ["0.98"]}
+        with mock.patch.object(preset_names, "user_preset_values", return_value=self._values()),                 mock.patch.object(preset_names, "preset_values", return_value=base):
+            notes = preset_diff.align_filament_identity(settings, "多彩屋petg")
+        self.assertFalse(any("filament_flow_ratio" in n for n in notes))
+        self.assertEqual(json.loads(settings["filament_flow_ratio"]), ["0.95"] * 3)
+
     def test_align_notes_land_in_apply_summary(self):
         """对齐结果要出现在「已声明预设差异」那句里，用户才看得到我们的判断。"""
         with mock.patch.object(preset_names, "user_preset_values", return_value=self._values()):

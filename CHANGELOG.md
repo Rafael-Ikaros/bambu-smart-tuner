@@ -53,7 +53,15 @@
 - 界面（`ui/main_window.py`）：①耗材列表里「Studio 在你当前机型上不会列出」的预设标记 ⚠ + tooltip 写原因，日志末尾汇总「不是预设丢了」；②新增 `_filament_dialog_hint()`，保存后直接说 Studio 弹「保存 / 丢弃」该点哪个（保存=用工程值覆盖预设、丢弃=改动不生效、想都保留就选「新建一份耗材」）。
 - 关键验证：真件 3mf 经 `--export-settings` 回读，`filament_flow_ratio=['0.95','0.95','0.95']`、`filament_settings_id=['多彩屋petg']` 都在 —— **工程里的流量比 Studio 是认的**，用户看到「默认值」来自打开时的预设合并语义，不是我们没写进去。
 
-**测试**：主套件 `385 passed, 2 skipped, 224 subtests`，界面级 `35 passed`（合计 420；v1.2 是 387 + 24）。v1.3 新增 `tests/test_speed_mode.py`（9 条）+ `TestSpeedMode`（3 条），以及支撑三条：`test_user_disabled_support_is_never_turned_on`、`test_user_disabled_wins_even_when_geometry_wants_support`、`test_small_overhang_area_needs_no_support`。
+**6. 保存后自检：这份工程的耗材页，Studio 打开会显示什么**
+
+- 反馈原话：「我打开修改后的文件，没有显示我保存或者丢弃」「我用的就是 1.3 修改的」——说明不是 1.2 的老问题，而是**预设文件没找到**：Studio 认为没有差异可合并，于是既不弹窗，又按通用耗材显示默认流量比。
+- 新增 `core/filament_check.py::diagnose(settings)`：只读判断三种情形并给人话结论 —— ①本机找不到这支预设（→ 会按通用料显示、不弹窗）②工程值与预设值不一致（→ 会弹「保存/丢弃」，并逐项列出差异）③一致（→ 正常显示）。
+- 对比键：`filament_flow_ratio` / `filament_max_volumetric_speed` / `filament_type` / `nozzle_temperature` / `*_plate_temp` / `filament_cost`；数值按浮点比，其余按字符串忽略大小写。
+- `core/preset_names.py` 新增 `preset_values(name, kind)`（系统预设也能解析）。`core/preset_diff.py::align_filament_identity` 增加一条判据：工程里的值若等于**基础预设**（`default_filament_profile`）的值，也算过期 → 用自己的预设值覆盖。这一条正是「工程里留着 Generic 的 0.98、预设是 0.93」的解法。
+- UI：保存后日志直接打印自检结论（`ui/main_window.py::_filament_selfcheck`）。
+
+**测试**：主套件 `392 passed, 2 skipped, 224 subtests`，界面级 `35 passed`（合计 420；v1.2 是 387 + 24）。v1.3 新增 `tests/test_speed_mode.py`（9 条）+ `TestSpeedMode`（3 条），以及支撑三条：`test_user_disabled_support_is_never_turned_on`、`test_user_disabled_wins_even_when_geometry_wants_support`、`test_small_overhang_area_needs_no_support`。
 
 ## v1.2（2026-11-26，当前版本）
 

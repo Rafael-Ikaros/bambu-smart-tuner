@@ -33,7 +33,8 @@ import os
 from typing import Any
 
 __all__ = ["index", "compatible", "compat_of", "remap", "nozzle_of", "machine_settings_id",
-           "is_user_preset", "user_presets", "user_preset_dirs", "user_preset_values",
+           "is_user_preset", "user_presets", "user_preset_dirs", "preset_values",
+           "user_preset_values",
            "compat_problem"]
 
 _CACHE_NAME = "preset_names.json"
@@ -155,7 +156,7 @@ def is_user_preset(name: str, kind: str = "filament") -> bool:
     return key in user_presets(kind)
 
 
-def user_preset_values(name: str, kind: str = "filament") -> dict:
+def preset_values(name: str, kind: str = "filament") -> dict:
     """把用户自建预设沿 `inherits` 合并成完整键值表（读不到就返回 {}）。
 
     为什么需要它
@@ -169,7 +170,7 @@ def user_preset_values(name: str, kind: str = "filament") -> dict:
     拿到预设的真值之后，保存时可以把它对齐进工程，两边一致，弹窗基本不再出现。
     """
     key = str(name or "").strip()
-    if not key or not is_user_preset(key, kind):
+    if not key:
         return {}
     try:
         from . import bambu_profiles
@@ -195,6 +196,14 @@ def user_preset_values(name: str, kind: str = "filament") -> dict:
     except Exception:
         return {}
     return dict(merged) if chain else {}
+
+
+def user_preset_values(name: str, kind: str = "filament") -> dict:
+    """同上，但只认「用户自己在 Studio 里建的」预设（自建料才需要对齐身份键）。"""
+    key = str(name or "").strip()
+    if not key or not is_user_preset(key, kind):
+        return {}
+    return preset_values(key, kind)
 
 
 def index(root: str = "") -> dict:

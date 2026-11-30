@@ -354,6 +354,24 @@ def _first_num(v):
         return None
 
 
+def _first_name(v) -> str:
+    """从 `["Bambu PLA Basic @BBL P2S"]` / JSON 文本 / 纯字符串里取第一个名字。"""
+    if v is None:
+        return ""
+    if isinstance(v, (list, tuple)):
+        return str(v[0]).strip() if v else ""
+    text = str(v).strip()
+    if text.startswith("["):
+        try:
+            arr = json.loads(text)
+        except ValueError:
+            return text.strip('[]" ')
+        if isinstance(arr, list) and arr:
+            return str(arr[0]).strip()
+        return ""
+    return text
+
+
 def _as_text_array(value, like) -> str:
     """按工程里那个键原有的形态写回（数组键写 JSON 文本，单值键写字符串）。"""
     num = _first_num(value)
@@ -398,6 +416,17 @@ def align_filament_identity(settings: dict, name: str) -> list[str]:
         return []
     if not values:
         return []
+    # 「工程里是通用预设的缓存值」也算过期：用户反馈的正是这一种 ——
+    # 工程里留着 Generic PLA 的 0.98，他自己那支是 0.93，Studio 打开不弹窗、
+    # 直接按通用值显示，看起来就是「导出没同步」。
+    base_vals: dict = {}
+    try:
+        from . import preset_names as _pn
+        base_name = _first_name(settings.get("default_filament_profile"))
+        if base_name and base_name != name:
+            base_vals = _pn.preset_values(base_name) or {}
+    except Exception:
+        base_vals = {}
     notes: list[str] = []
     slots = 1
     raw_ids = settings.get("filament_settings_id")
@@ -418,6 +447,11 @@ def align_filament_identity(settings: dict, name: str) -> list[str]:
         limit = _ALIGN_DEFAULTS.get(key)
         stale = cur is None or (limit is not None and abs(cur - limit) < 1e-9
                                 and abs(want - limit) > 1e-9)
+        if not stale and cur is not None and base_vals:
+            base_val = _first_num(base_vals.get(key))
+            if (base_val is not None and abs(cur - base_val) < 1e-9
+                    and abs(want - base_val) > 1e-9):
+                stale = True
         if not stale:
             continue
         if cur is not None and abs(want - cur) < 1e-9:
