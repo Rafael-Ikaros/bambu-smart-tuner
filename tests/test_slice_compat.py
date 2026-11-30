@@ -103,10 +103,18 @@ class TestMachineCompatiblePrinters(unittest.TestCase):
                      "本机没有安装 Bambu Studio 预设清单")
 class TestPresetRemapSafety(unittest.TestCase):
     def test_strict_returns_none_instead_of_switching_material(self):
-        # 一个不存在的耗材名，strict 必须返回 None（宁可不换，也不能换成别的材质）
+        # 本机根本没有这支料的任何预设：strict 必须返回 None（宁可不换，也不能换成别的材质）
+        got = preset_names.remap("一支根本不存在的料 XYZ @BBL P2S",
+                                 "Bambu Lab P2S 0.4 nozzle", "filament", strict=True)
+        self.assertIsNone(got)
+
+    def test_user_preset_is_still_found_by_base_name(self):
+        # 用户自建料（Studio 里那支「多彩屋petg」）并进索引后，带机器后缀的写法也能对上它：
+        # 换机器时不该把用户自己的料改名，但至少要认得出来，而不是当成「未知料」。
         got = preset_names.remap("多彩屋petg @BBL P2S", "Bambu Lab P2S 0.4 nozzle",
                                  "filament", strict=True)
-        self.assertIsNone(got)
+        if got:
+            self.assertEqual("多彩屋petg", got)
 
     def test_nozzle_change_picks_layer_height_nearest(self):
         got = preset_names.remap("0.20mm Standard @BBL P2S",

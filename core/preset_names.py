@@ -70,6 +70,13 @@ def _stamp(root: str) -> float:
             newest = max(newest, os.path.getmtime(folder))
         except OSError:
             pass
+    # 用户自己加完机型/预设后缓存要失效，否则一直按老清单挑名字
+    for kind in ("process", "filament"):
+        for folder in user_preset_dirs(kind):
+            try:
+                newest = max(newest, os.path.getmtime(folder))
+            except OSError:
+                pass
     return newest
 
 
@@ -96,6 +103,50 @@ def _scan(root: str, kind: str) -> list:
             "compat": [str(c).strip() for c in compat if str(c).strip()],
             "nozzle": str(cfg.get("nozzle_diameter") or ""),
         })
+    return out
+
+
+def _scan_user(kind: str, base: list) -> list:
+    """用户自建/自己加的预设（`%APPDATA%/BambuStudio/user/*/<kind>`）。
+
+    为什么要并进索引：新版机型（P3C / H3C / X2D 等）在旧版 Studio 的**系统**目录里
+    没有，用户可能自己从别处装了机器配置、或者基于某台机器另存了一支工艺预设。
+    只看系统目录的话，这些机器会被判成「本机没有」，工艺预设名只能改后缀兜底。
+    """
+    parents = {str(i.get("name") or ""): i for i in (base or [])}
+    out = []
+    for folder in user_preset_dirs(kind):
+        try:
+            names = sorted(os.listdir(folder))
+        except OSError:
+            continue
+        for fname in names:
+            if not fname.endswith(".json"):
+                continue
+            try:
+                with open(os.path.join(folder, fname), "r", encoding="utf-8") as fh:
+                    cfg = json.load(fh)
+            except Exception:
+                continue
+            if not isinstance(cfg, dict):
+                continue
+            name = str(cfg.get("name") or fname[:-5]).strip()
+            if not name:
+                continue
+            compat = cfg.get("compatible_printers") or []
+            if isinstance(compat, str):
+                compat = [compat]
+            compat = [str(c).strip() for c in compat if str(c).strip()]
+            if not compat:
+                parent = parents.get(str(cfg.get("inherits") or "").strip())
+                if parent:
+                    compat = list(parent.get("compat") or [])
+            out.append({
+                "name": name,
+                "compat": compat,
+                "nozzle": str(cfg.get("nozzle_diameter") or ""),
+                "user": True,
+            })
     return out
 
 
@@ -226,7 +277,13 @@ def index(root: str = "") -> dict:
         except Exception:
             pass
 
-    data = {"process": _scan(inst, "process"), "filament": _scan(inst, "filament")}
+    data = {}
+    for kind in ("process", "filament"):
+        sys_items = _scan(inst, kind)
+        user_items = _scan_user(kind, sys_items)
+        merged = {i["name"]: i for i in sys_items}
+        merged.update({i["name"]: i for i in user_items})   # 同名以用户的为准
+        data[kind] = list(merged.values())
     if cache:
         try:
             os.makedirs(os.path.dirname(cache), exist_ok=True)
