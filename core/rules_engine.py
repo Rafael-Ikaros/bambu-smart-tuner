@@ -296,6 +296,7 @@ class RulesEngine:
                  hotend_flow: str | None = None,
                  support_mode: str = "auto",
                  support_ease: str = "standard",
+                 support_profile=None,
                  room_temp_c: float | None = None,
                  bed_type: str = "",
                  fan_trim: int | None = None,
@@ -312,6 +313,10 @@ class RulesEngine:
         hardware_info：core.hardware.HardwareInfo，从工程读出的真机上限/喷嘴/板面，
                       用来把工艺参数钳制在这台机器真实能力之内。
         support_ease：支撑好拆程度 standard/easy/max（顶面 Z 间隙与接触面）。
+        support_profile：支撑判断专用的几何档案。用户取消「按模型形状自动微调」时
+                      model_profile 会被置空（尺寸/壁厚那套微调确实该跟着关），
+                      但支撑开关和好拆档是他自己在两个下拉里选的，不该跟着失效 ——
+                      所以这两个开关的单子走 support_profile，与形状微调解耦。
         room_temp_c：室温（°C）。与 bed_type、filament_key 一起推导热床温度与风速。
         bed_type：打印板类型；留空则从工程 curr_bed_type 读。
         fan_trim：风扇强弱。None=自动（按耗材基线，冷天自动降一档）；
@@ -326,6 +331,9 @@ class RulesEngine:
                        new = 参数照写，另外把耗材名改成「原名 + 优化」（Studio 里另存即得新预设）。
         special_modes：{参数键: 值}，用户在「特殊模式」里手动选的项；未出现的键一律不动。
         """
+        # 支撑开关 / 好拆档的几何来源：优先 support_profile（界面恒传），
+        # 退回 model_profile（兼容 CLI 与老调用方）。两者都不给就整块跳过。
+        _sp_profile = support_profile if support_profile is not None else model_profile
         pnode = self.printer(printer_key)
         fnode = self.filament(filament_key)
         mnode = self.mode(mode_key)
@@ -755,7 +763,7 @@ class RulesEngine:
         # 7.761：自动档先按几何决定「要不要开支撑、判定角多少」。
         # 不做这一步，「支撑根据模型调」只调了密度/形态，开关却一直不动 ——
         # 有悬垂的件照样一张支撑都不长，用户看到的就是「支撑还是不对」。
-        if model_profile is not None and _support_mode == "auto":
+        if _sp_profile is not None and _support_mode == "auto":
             try:
                 from . import support_plan as _sp
 
@@ -768,7 +776,7 @@ class RulesEngine:
                         return None
 
                 dec = _sp.decide(
-                    model_profile, mode=mode_key,
+                    _sp_profile, mode=mode_key,
                     policy=self.rules.get("support_policy"),
                     user_threshold_angle=_ang((current or {}).get("support_threshold_angle")),
                     user_enable_support=(_support_in_project if current
@@ -813,7 +821,7 @@ class RulesEngine:
 
         # 支撑关着的时候不再算密度/间隙/形态：这些键写进去也是死的，
         # 只会让「写入核对」里多出一堆用户看不懂的行。
-        if model_profile is not None and support_model._truthy(values.get("enable_support")):
+        if _sp_profile is not None and support_model._truthy(values.get("enable_support")):
             try:
                 def _as_num(v, default=None):
                     try:
@@ -824,7 +832,7 @@ class RulesEngine:
                         return default
 
                 su = support_model.tune(
-                    model_profile,
+                    _sp_profile,
                     layer_height=_as_num(values.get("layer_height"), 0.2) or 0.2,
                     mode=mode_key,
                     values=dict(values),
@@ -840,6 +848,21 @@ class RulesEngine:
                     self._apply_ops(values, reasons, su.ops, "支撑按模型尺寸",
                                     warnings, allow_preserve=True, respect_locked=False)
                 notes.extend(su.reasons)
+                # 结论卡要能跟 Studio 里的数字对上：好拆档到底把哪几个值写成了多少。
+                # 以前只写「顶面间隙放大到 1.5 倍」，用户切片一看数值没动就以为没生效。
+                _lbl = {"support_top_z_distance": "顶间隙",
+                        "support_bottom_z_distance": "底间隙",
+                        "support_interface_spacing": "接触面线距",
+                        "support_base_pattern_spacing": "支撑底纹间距"}
+                _kv = []
+                for _k, _l in _lbl.items():
+                    _op = su.ops.get(_k)
+                    if isinstance(_op, dict) and "set" in _op:
+                        _kv.append(f"{_l} {_op['set']}")
+                if _kv:
+                    self._support_line = (
+                        (self._support_line + " " if self._support_line else "") +
+                        f"好拆档（{support_ease}）已写入：" + "、".join(_kv) + "。")
                 for r in su.rows:
                     self._derivations.append(r.as_dict())
                 # 自动档把支撑打开了：提醒用户去 Studio 里核一眼支撑落点
@@ -851,6 +874,14 @@ class RulesEngine:
                         "或在模式区的「支撑」下拉里选「强制关闭」。")
             except Exception as exc:
                 warnings.append(f"支撑按模型计算失败（已跳过）：{exc}")
+        elif support_ease != "standard":
+            # 支撑关着（几何判定认为不需要托）：好拆档的参数没有落点。
+            # 这句必须写进结论卡 —— 不然用户切到「极好拆」再切片，数值一个都不动，
+            # 只会得出「这个功能是坏的」。
+            self._support_line = (
+                (self._support_line + " " if self._support_line else "") +
+                f"支撑没开，「{support_ease}」好拆档的参数这次没地方写；"
+                "想让支撑更松，先把「支撑」下拉选成「一定要加」。")
 
         # 支撑键的单一来源兜底：不论有没有模型几何、不管上游哪一层写过，
         # 白名单之外的 support_* 全部撤回（否则会出现「支撑没开却改了间隙」的噪音）

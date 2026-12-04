@@ -2170,6 +2170,7 @@ class MainWindow(QMainWindow):
                              if getattr(self, "_hotend_touched", False) else None),
                 support_mode=(self.cmb_support.currentData() or "auto"),
                 support_ease=self._current_ease(),
+                support_profile=self.model_profile,
                 room_temp_c=self._current_room(),
                 bed_type=self._current_bed(),
                 fan_trim=self._current_fan_trim(),
