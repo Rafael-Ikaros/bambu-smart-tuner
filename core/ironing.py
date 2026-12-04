@@ -99,7 +99,7 @@ def plan(*, choice: str, auto: bool = True, filament_key: str = "",
     choice = (choice or "keep").strip().lower()
 
     if choice in ("", "keep", "auto"):
-        out.note = "熨烫：跟随工程原设置，没有改动。"
+        out.note = "表面熨烫（模型顶面）：跟随工程原设置，没有改动。支撑熨烫另由好拆档决定。"
         return out
     if choice not in TYPES:
         out.note = f"熨烫：不认识的选择「{choice}」，没有改动。"

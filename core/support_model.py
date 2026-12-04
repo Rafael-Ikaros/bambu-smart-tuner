@@ -30,6 +30,16 @@
    support_critical_regions_only = 1（只在与模型真正接触处生成）
    support_ironing_* 打开，接触面平整、拆下来不留疤
 8. 支撑关掉时：一个 support_* 键都不写（以前会留下 top_z / xy 这种噪音）
+
+好拆档（ease = easy / max）在以上基础值上再推一层，八个旋钮一起动：
+   顶间隙 ×1.5/×2.0 且强制 ≥0.22/≥0.30（薄层高时基础值被 0.12 钳住，只乘系数没用）
+   底间隙 ×1.3/×1.6 且 ≥0.22/≥0.28
+   接触面层数 −1/−2（最少 1 层）
+   接触面线距 ≥1.0/≥1.4 mm（线距是接触面实心占比的总开关）
+   支撑底纹间距 ×1.2/×1.4（支撑内部更空，整块更好端起来）
+   XY 间距 +0.1/+0.2 mm（柱体不贴侧壁，先掀侧面）
+   树状样式 tree_strong → tree_hybrid（easy）/ tree_slim（max）
+   支撑熨烫关掉（enable_support_ironing=0；熨烫把接触面压成一片，最难起头）
 """
 from __future__ import annotations
 
@@ -176,18 +186,38 @@ SUPPORT_KEYS = frozenset({
     "support_style",
     "support_interface_spacing",
     "support_speed",
+    # 好拆档要关熨烫：老工程里常常没有这个键，不给白名单就会被 skip_missing 丢掉
+    "enable_support_ironing",
+    "support_ironing_spacing",
+    "support_ironing_flow",
 })
 
 EASE_FACTOR = {
-    "standard": (1.0, 1.0, 0, 1.0),
-    "easy": (1.5, 1.3, -1, 1.2),
-    "max": (2.0, 1.6, -1, 1.4),
+    "standard": (1.0, 1.0, 0, 1.0, 0.0),
+    "easy": (1.5, 1.3, -1, 1.2, 0.10),
+    "max": (2.0, 1.6, -2, 1.4, 0.20),
+}
+EASE_MIN_Z = {
+    # 好拆档的绝对下限（mm）：薄层高时基础值被钳在 0.12，只乘系数到不了「好掰」。
+    # 顶间隙 0.30 是树状支撑还能挂着接触的上限附近，再大就真的撑不住了。
+    "standard": (0.0, 0.0),
+    "easy": (0.22, 0.22),
+    "max": (0.30, 0.28),
+}
+EASE_MIN_IFACE = {
+    # 接触面线距下限（mm）：线距越大，接触面的实心面积越小，越好剥离
+    "standard": 0.0,
+    "easy": 1.0,
+    "max": 1.4,
 }
 EASE_NOTE = {
     "standard": "支撑按官方折中值：先保证撑得住，拆的时候需要一点力。",
-    "easy": "支撑按「好拆」调：顶面分离间隙放大到 1.5 倍、接触面减一层，"
-            "拆的时候明显省力；代价是接触面附近表面略粗、极小悬垂可能撑得不够实。",
-    "max": "支撑按「极好拆」调：顶面间隙放大到 2 倍、接触面层数与线距都往少里调，"
+    "easy": "支撑按「好拆」调：顶面间隙 ×1.5（至少 0.22）、接触面减一层、"
+            "接触面线距放宽到 1.0 mm，XY 间距再让开 0.1 mm，树干从加粗降成混合枝型，"
+            "支撑熨烫直接关掉——拆的时候明显省力；代价是接触面附近表面略粗、"
+            "极小悬垂可能撑得不够实。",
+    "max": "支撑按「极好拆」调：顶面间隙 ×2（至少 0.30）、接触面减到 1 层、"
+           "线距放宽到 1.4 mm，XY 间距让开 0.2 mm，树状改细枝，熨烫关掉——"
            "基本一掰就掉；代价是模型接触面的痕迹会更明显，超薄悬垂有轻微下垂风险。",
 }
 
@@ -219,7 +249,7 @@ def tune(profile, *, layer_height: float = 0.2, mode: str = "balanced",
         return out        # 没开支撑就一个键都不写
 
     ease_key = normalize_ease(ease)
-    zf_top, zf_bot, layer_cut, spacing_mul = EASE_FACTOR[ease_key]
+    zf_top, zf_bot, layer_cut, spacing_mul, xy_add = EASE_FACTOR[ease_key]
 
     overhang_area = _total(profile, "overhang_area")
     height, foot, slender = _geom(profile)
@@ -240,6 +270,11 @@ def tune(profile, *, layer_height: float = 0.2, mode: str = "balanced",
     # ---- 2 间隙（顶/底）—— 这是「方便拆卸」最直接的一档
     top_z = _round2(max(0.12, min(0.30, layer_height * 0.7)) * zf_top)
     bot_z = _round2(max(0.15, min(0.35, layer_height * 1.0)) * zf_bot)
+    z_top_min, z_bot_min = EASE_MIN_Z[ease_key]
+    if z_top_min:
+        # 薄层高时基础值被 0.12 的下限钳住，光乘 1.5/2 也到不了「明显好掰」，
+        # 所以好拆档给一个绝对下限：easy ≥0.22、max ≥0.30（再高支撑就够不着了）
+        top_z, bot_z = max(top_z, z_top_min), max(bot_z, z_bot_min)
     # 官方上限：顶间隙超过 0.6 mm 支撑就基本不接触了，没有意义
     top_z = _round2(min(0.60, top_z))
     bot_z = _round2(min(0.60, bot_z))
@@ -247,7 +282,8 @@ def tune(profile, *, layer_height: float = 0.2, mode: str = "balanced",
     out.ops["support_bottom_z_distance"] = {"set": bot_z}
     out.reasons.append(
         f"支撑间隙按层高 {layer_height:g} mm 算：顶 {top_z:g} mm、底 {bot_z:g} mm"
-        + (f"（好拆档：顶 ×{zf_top:g}、底 ×{zf_bot:g}）" if ease_key != "standard" else "")
+        + (f"（好拆档：顶 ×{zf_top:g}、底 ×{zf_bot:g}，且顶≥{z_top_min:g}、"
+           f"底≥{z_bot_min:g}）" if ease_key != "standard" else "")
         + "。")
     out.rows.append(SupportRow(
         "支撑分离间隙（Z 面）",
@@ -266,11 +302,20 @@ def tune(profile, *, layer_height: float = 0.2, mode: str = "balanced",
         xy, why_xy = 0.8, "细高/高件，喷头空走容易扫到支撑柱"
     if 0 < foot < 600:
         xy, why_xy = max(xy, 0.9), "底面积小于 600 mm²，支撑不能贴太近"
+    if xy_add:
+        # 好拆档：XY 让开一点，支撑柱体就不贴着模型侧面长，侧面那圈最好掀
+        xy = _round2(min(1.6, xy + xy_add))
+        why_xy += f"；好拆档再让开 {xy_add:g} mm"
     out.ops["support_object_xy_distance"] = {"set": xy}
+    if xy_add:
+        out.reasons.append(
+            f"支撑与模型侧面让开 {xy:g} mm（基础值 + 好拆档 {xy_add:g} mm）："
+            "柱体不贴侧壁，先掀侧面、再顶出接触面，比硬掰省力。")
     out.rows.append(SupportRow(
         "支撑水平间距 support_object_xy_distance",
         f"细高比 {slender:.2f} ／ 高 {height:.0f} mm ／ 底面积 {foot:.0f} mm²",
-        "细高比≥3 或高≥120 → 0.8；底面积<600 mm² → 0.9；其余 0.5",
+        "细高比≥3 或高≥120 → 0.8；底面积<600 mm² → 0.9；其余 0.5"
+        + (f"；好拆档再 +{xy_add:g}（上限 1.6）" if xy_add else ""),
         f"取 {xy:g} mm（{why_xy}）"))
 
     # ---- 4 接触面：层数 / 线距 / 线宽
@@ -286,7 +331,12 @@ def tune(profile, *, layer_height: float = 0.2, mode: str = "balanced",
         bot_layers = max(1, bot_layers + layer_cut)
     iface = 0.5 if big else 0.7
     if spacing_mul != 1.0:
-        iface = _round2(min(1.0, iface * spacing_mul))
+        iface = _round2(min(2.0, iface * spacing_mul))
+    iface_min = EASE_MIN_IFACE[ease_key]
+    if iface_min:
+        # 好拆档：接触面线距给绝对下限（easy 1.0 / max 1.4 mm）。
+        # 线距是「接触面实心占比」的总开关，比多减一层接触面容错得多。
+        iface = _round2(max(iface, iface_min))
     lw = _round2((line_width or nozzle * 1.05) * 0.9)
     out.ops["support_interface_top_layers"] = {"set": top_layers}
     out.ops["support_interface_bottom_layers"] = {"set": bot_layers}
@@ -296,26 +346,37 @@ def tune(profile, *, layer_height: float = 0.2, mode: str = "balanced",
         f"接触面：顶/底各 {top_layers}/{bot_layers} 层、线距 {iface:g} mm、线宽 {lw:g} mm"
         f"（{'大面积悬垂求平整' if big else '零星悬垂求好撕'}"
         + ("；悬垂集中在上部，顶层再加一层" if top_heavy else "") + "）"
-        + (f"；好拆档接触面减层、线距放宽到 ×{spacing_mul:g}" if ease_key != "standard" else "")
+        + (f"；好拆档接触面减层、线距放宽到 ≥{iface_min:g} mm" if ease_key != "standard" else "")
         + "。")
     out.rows.append(SupportRow(
         "支撑接触面",
         f"悬垂面积 {overhang_area:.0f} mm² ／ 线宽基准 {line_width or nozzle * 1.05:.2f} mm",
         "层数 大面积3/零星2，上部悬垂顶层+1；线距 0.5/0.7；线宽 = 线宽基准 ×0.9"
-        + (f"；好拆档层数各 −1、线距 ×{spacing_mul:g}" if ease_key != "standard" else ""),
+        + (f"；好拆档层数各 {layer_cut}、线距 ≥{iface_min:g}" if ease_key != "standard" else ""),
         f"{top_layers} 层 ／ 线距 {iface:g} ／ 线宽 {lw:g} mm"))
 
     # ---- 5 形态
     tall_ish = slender >= 3.2 or height >= 150
     if tall_ish:
         out.ops["support_type"] = {"set": "tree(auto)"}
-        out.ops["support_style"] = {"set": "tree_strong" if slender >= 3.5 else "tree_slim"}
-        out.reasons.append("高瘦件用树状支撑：落点少、避开模型侧面，树干加粗防晃。")
+        style = "tree_strong" if slender >= 3.5 else "tree_slim"
+        style_why = ""
+        if ease_key == "easy" and style == "tree_strong":
+            # 好拆档：把加粗树干降成混合枝型，枝干细一档，接触面积和拔断力都小
+            style, style_why = "tree_hybrid", "（好拆档：加粗树干降为混合枝型）"
+        elif ease_key == "max":
+            style, style_why = "tree_slim", "（极好拆：树干用细枝，接触面最小）"
+        out.ops["support_style"] = {"set": style}
+        out.reasons.append(
+            "高瘦件用树状支撑：落点少、避开模型侧面，树干加粗防晃。" + style_why)
         out.rows.append(SupportRow(
             "支撑形态 support_type",
-            f"细高比 {slender:.2f} ／ 高 {height:.0f} mm",
-            "细高比≥3.2 或高≥150 → tree(auto)；细高比≥3.5 → tree_strong",
-            "树状支撑" + ("（加粗）" if slender >= 3.5 else "（细枝）")))
+            f"细高比 {slender:.2f} ／ 高 {height:.0f} mm ／ 好拆档 {ease_key}",
+            "细高比≥3.2 或高≥150 → tree(auto)；细高比≥3.5 → tree_strong"
+            "；好拆档降为 tree_hybrid、极好拆降为 tree_slim",
+            "树状支撑（" + {"tree_strong": "加粗",
+                            "tree_hybrid": "混合枝型",
+                            "tree_slim": "细枝"}[style] + "）"))
     elif big:
         out.ops["support_type"] = {"set": "normal(auto)"}
         out.ops["support_base_pattern"] = {"set": "grid"}
@@ -352,15 +413,26 @@ def tune(profile, *, layer_height: float = 0.2, mode: str = "balanced",
     if mode in QUALITY_FAMILY:
         out.ops["support_critical_regions_only"] = {"set": True}
         out.ops["support_ironing_flow"] = {"set": 10}
-        out.ops["support_ironing_spacing"] = {"set": 0.15}
-        out.reasons.append(
-            "质量档：支撑只在与模型真正接触处生成（省料且少留痕），"
-            "接触面做支撑熨烫，拆下来更平整。")
+        # 熨烫把接触面压平压密——表面是漂亮了，代价是更贴、更难拆。
+        # 所以好拆档直接不熨：接触面保持原始线纹，掰的时候有缝可起头。
+        if ease_key == "standard":
+            out.ops["support_ironing_spacing"] = {"set": 0.15}
+            out.reasons.append(
+                "质量档：支撑只在与模型真正接触处生成（省料且少留痕），"
+                "接触面做支撑熨烫，拆下来更平整。")
+            ironing_txt = "熨烫（流量 10%、线距 0.15）"
+        else:
+            out.ops["enable_support_ironing"] = {"set": False}
+            out.reasons.append(
+                "质量档：支撑只在与模型真正接触处生成（省料且少留痕）。"
+                "好拆档把支撑熨烫关掉——熨烫会把接触面压成一片，拆的时候没有起头的地方，"
+                "不熨反而一掰就开；表面平整度交给支撑 Z 间隙去保证。")
+            ironing_txt = "不熨烫（好拆档）"
         out.rows.append(SupportRow(
             "支撑接触面处理",
-            f"模式 {mode}",
-            "质量族 → critical_regions_only + 支撑熨烫（流量 10%、线距 0.15）",
-            "只在接触处生成 + 熨烫"))
+            f"模式 {mode} ／ 好拆档 {ease_key}",
+            "质量族 → critical_regions_only + 支撑熨烫；好拆档关闭熨烫",
+            "只在接触处生成 + " + ironing_txt))
     elif mode == "draft":
         out.ops["support_remove_small_overhang"] = {"set": True}
         out.rows.append(SupportRow(

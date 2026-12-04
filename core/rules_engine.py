@@ -853,12 +853,18 @@ class RulesEngine:
                 _lbl = {"support_top_z_distance": "顶间隙",
                         "support_bottom_z_distance": "底间隙",
                         "support_interface_spacing": "接触面线距",
+                        "support_interface_top_layers": "接触层数",
+                        "support_object_xy_distance": "XY 间距",
+                        "support_style": "支撑样式",
                         "support_base_pattern_spacing": "支撑底纹间距"}
                 _kv = []
                 for _k, _l in _lbl.items():
                     _op = su.ops.get(_k)
                     if isinstance(_op, dict) and "set" in _op:
                         _kv.append(f"{_l} {_op['set']}")
+                _ir = su.ops.get("enable_support_ironing")
+                if isinstance(_ir, dict) and _ir.get("set") is False:
+                    _kv.append("支撑熨烫已关")
                 if _kv:
                     self._support_line = (
                         (self._support_line + " " if self._support_line else "") +

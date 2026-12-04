@@ -30,7 +30,8 @@ def _opt(proj, prof, **kw):
     eng = rules_engine.build_engine(str(RULES))
     return eng.optimize(
         proj.settings, printer_key="P2S", filament_key="PLA", nozzle=0.4,
-        mode_key="balanced", model_profile=kw.pop("model_profile", None),
+        mode_key=kw.pop("mode_key", "balanced"),
+        model_profile=kw.pop("model_profile", None),
         support_profile=kw.pop("support_profile", prof),
         support_mode=kw.pop("support_mode", "auto"),
         support_ease=kw.pop("support_ease", "standard"), **kw)
@@ -48,7 +49,7 @@ class TestSupportDecoupledFromShapeTweak(unittest.TestCase):
         res = _opt(self.proj, self.prof, model_profile=None, support_ease="max")
         self.assertEqual(str(res.write_values.get("enable_support")), "1",
                          "取消形状微调不该连带关掉支撑判断")
-        self.assertAlmostEqual(float(res.write_values["support_top_z_distance"]), 0.28, places=2)
+        self.assertGreaterEqual(float(res.write_values["support_top_z_distance"]), 0.29)
 
     def test_ease_levels_are_monotonic(self):
         tops = []
@@ -64,6 +65,35 @@ class TestSupportDecoupledFromShapeTweak(unittest.TestCase):
         self.assertGreater(float(mx.write_values["support_interface_spacing"]),
                            float(std.write_values["support_interface_spacing"]))
 
+    def test_easy_pushes_eight_knobs(self):
+        """「好拆」要肉眼可见：八个旋钮必须一起动，只有一个动用户还是拆不动。"""
+        easy = _opt(self.proj, self.prof, support_ease="easy", mode_key="quality")
+        std = _opt(self.proj, self.prof, support_ease="standard", mode_key="quality")
+        wv, sv = easy.write_values, std.write_values
+
+        self.assertGreaterEqual(float(wv["support_top_z_distance"]), 0.22)
+        self.assertGreaterEqual(float(wv["support_bottom_z_distance"]), 0.22)
+        self.assertGreaterEqual(float(wv["support_interface_spacing"]), 1.0)
+        self.assertGreater(float(wv["support_object_xy_distance"]),
+                           float(sv["support_object_xy_distance"]),
+                           "XY 间距必须让开，柱体贴着侧壁是最难拆的一种")
+        self.assertLessEqual(float(wv.get("support_interface_top_layers", 2)),
+                             float(sv.get("support_interface_top_layers", 3)))
+        self.assertGreater(float(wv["support_base_pattern_spacing"]),
+                           float(sv["support_base_pattern_spacing"]))
+        self.assertEqual(str(wv.get("enable_support_ironing")), "0",
+                         "好拆档必须关支撑熨烫：熨烫把接触面压成一片，最难起头")
+
+    def test_max_is_strictly_looser_than_easy(self):
+        easy = _opt(self.proj, self.prof, support_ease="easy").write_values
+        mx = _opt(self.proj, self.prof, support_ease="max").write_values
+        self.assertGreater(float(mx["support_top_z_distance"]),
+                           float(easy["support_top_z_distance"]))
+        self.assertGreater(float(mx["support_interface_spacing"]),
+                           float(easy["support_interface_spacing"]))
+        self.assertGreater(float(mx["support_object_xy_distance"]),
+                           float(easy["support_object_xy_distance"]))
+
 
 class TestSupportLineCarriesNumbers(unittest.TestCase):
     """结论卡要能让用户拿着数字去 Studio 里对着看。"""
@@ -74,10 +104,12 @@ class TestSupportLineCarriesNumbers(unittest.TestCase):
         cls.prof = model_analysis.analyse(cls.proj)
 
     def test_line_lists_written_values(self):
-        res = _opt(self.proj, self.prof, support_ease="max")
+        res = _opt(self.proj, self.prof, support_ease="max", mode_key="quality")
         self.assertIn("顶部间隙" if "顶部间隙" in res.support_line else "顶间隙", res.support_line)
-        self.assertIn("0.28", res.support_line, "结论卡里必须出现真正写进去的数字")
+        self.assertIn("0.3", res.support_line, "结论卡里必须出现真正写进去的数字")
         self.assertIn("max", res.support_line)
+        self.assertIn("XY 间距", res.support_line, "好拆档动了 XY 就要写出来")
+        self.assertIn("支撑熨烫已关", res.support_line, "熨烫被关掉是最容易被忽略的一项")
 
     def test_line_explains_when_support_is_off(self):
         res = _opt(self.proj, self.prof, support_mode="off", support_ease="max")
@@ -115,8 +147,9 @@ class _UiCase(unittest.TestCase):
         self.win.run_optimize(silent=True)
         res = self.win.result
         self.assertIsNotNone(res)
-        self.assertAlmostEqual(float(res.write_values["support_top_z_distance"]), 0.28, places=2)
-        self.assertIn("0.28", self.win.lbl_brief.text())
+        # 极好拆的顶间隙有 0.30 的绝对下限（薄层高时 0.144×2 也到不了 0.30）
+        self.assertGreaterEqual(float(res.write_values["support_top_z_distance"]), 0.29)
+        self.assertIn("0.3", self.win.lbl_brief.text())
 
 
 if __name__ == "__main__":
