@@ -1,11 +1,24 @@
 # -*- mode: python ; coding: utf-8 -*-
-"""PyInstaller 打包配置：单文件 EXE。
+"""PyInstaller 打包配置：目录版（onedir）。
+
+为什么不再是单文件（onefile）
+-----------------------------
+v1.3.2 打的 onefile exe 在这台机器上起不来：bootloader 在
+`pyi_create_temporary_application_directory` 里给 `%TEMP%\_MEIxxxx` 套自定义
+DACL（`D:(A;;FA;;;S-1-5-21-...-1001)`）时失败，日志是
+`[PYI-xxxx:ERROR] Could not create temporary directory!`，窗口只剩
+`Fatal error detected`。PyInstaller 5.13.2 和 6.22.3 两代 bootloader 都一样，
+TOC 内容对比也一致（220 个文件，仅 3 个体积差异），说明与代码/资源无关。
+
+onedir 完全不创建 `_MEI` 临时目录（资源就在 exe 旁边的 `_internal`），
+所以绕开了这条路径，同时启动更快、杀软误报更少。
 
 打包命令（在本文件所在目录执行）：
     pyinstaller BambuSmartTuner.spec --noconfirm
 
-产物：dist/BambuSmartTuner.exe
-规则库、图标会被打进 EXE；同时会在 dist 下放一份 rules/BambuRules.json 便于用户直接改。
+产物：dist/BambuSmartTuner/BambuSmartTuner.exe（依赖在 dist/BambuSmartTuner/_internal）
+规则库、图标会被打进 `_internal`；build_exe.ps1 还会在 exe 同级再放一份
+rules/BambuRules.json，方便用户直接改（应用优先读 exe 同级那份）。
 """
 
 from pathlib import Path
@@ -60,9 +73,8 @@ pyz = PYZ(a.pure)
 exe = EXE(
     pyz,
     a.scripts,
-    a.binaries,
-    a.datas,
     [],
+    exclude_binaries=True,               # 目录版：依赖交给 COLLECT 摆到 _internal
     name="BambuSmartTuner",
     debug=False,
     bootloader_ignore_signals=False,
@@ -77,4 +89,14 @@ exe = EXE(
     codesign_identity=None,
     entitlements_file=None,
     icon=str(ASSETS / "app.ico") if (ASSETS / "app.ico").exists() else None,
+)
+
+coll = COLLECT(
+    exe,
+    a.binaries,
+    a.datas,
+    strip=False,
+    upx=False,
+    upx_exclude=[],
+    name="BambuSmartTuner",
 )

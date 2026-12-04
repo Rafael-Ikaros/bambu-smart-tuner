@@ -14,9 +14,9 @@ Set-Location $root
 
 
 
-if (-not (Test-Path "dist\BambuSmartTuner.exe")) {
+if (-not (Test-Path "dist\BambuSmartTuner\BambuSmartTuner.exe")) {
 
-    throw "dist\BambuSmartTuner.exe 不存在，先跑 .\build_exe.ps1 -SkipDeps"
+    throw "dist\BambuSmartTuner\BambuSmartTuner.exe 不存在，先跑 .\build_exe.ps1 -SkipDeps"
 
 }
 
@@ -40,7 +40,8 @@ New-Item -ItemType Directory -Force -Path (Join-Path $stage "data") | Out-Null
 
 
 
-Copy-Item "dist\BambuSmartTuner.exe" $stage
+# 主程序目录（onedir）：exe + _internal\ + rules\ + data\ + assets\ 一起分发
+Copy-Item "dist\BambuSmartTuner\*" $stage -Recurse -Force
 
 Copy-Item "rules\BambuRules.json" (Join-Path $stage "rules")
 
@@ -49,6 +50,9 @@ Copy-Item "data\studio_ui.json" (Join-Path $stage "data")
 Copy-Item "README.md" $stage
 
 Copy-Item "docs\收件人须知.txt" $stage
+# 本版发行说明（有就一起带上）
+$docName = "发行说明-v$Version.md"
+if (Test-Path (Join-Path "docs" $docName)) { Copy-Item (Join-Path "docs" $docName) $stage }
 # 更新说明（改了什么都写清楚的那份）
 if (Test-Path "CHANGELOG.md") { Copy-Item "CHANGELOG.md" $stage }
 

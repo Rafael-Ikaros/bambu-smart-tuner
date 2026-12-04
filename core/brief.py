@@ -202,7 +202,8 @@ def _special_line(result) -> str:
 
 
 def build(result, *, thermal_rows: list[dict] | None = None,
-          machine_note: str = "", support_ease: str = "standard") -> list[str]:
+          machine_note: str = "", support_ease: str = "standard",
+          support_line: str = "") -> list[str]:
     """返回 3~6 行结论（每行都是给人看的一句话，不含参数键名）。"""
     out: list[str] = []
     changed = getattr(result, "changed_count", 0)
@@ -250,6 +251,10 @@ def build(result, *, thermal_rows: list[dict] | None = None,
                 # room_note 本身不带括号，这里统一包一层，避免嵌套括号
                 line += "（" + room + "）"
             out.append(_clip(line, 190) + "。")
+
+    # 支撑开关：开没开、为什么 —— 用户最直接的疑问，必须出现在结论卡里
+    if support_line:
+        out.append(_clip(support_line, 210))
 
     if support_ease and support_ease != "standard":
         out.append({

@@ -71,25 +71,29 @@ Step 5 '打包'
 $log = Invoke-Native 'python' @('-m', 'PyInstaller', 'BambuSmartTuner.spec', '--noconfirm') 'build_pyinstaller.log'
 Write-Host ("    日志：{0}" -f $log)
 
-New-Item -ItemType Directory -Force -Path 'dist\rules' | Out-Null
-Copy-Item 'rules\BambuRules.json' 'dist\rules\BambuRules.json' -Force
-if (Test-Path 'README.md') { Copy-Item 'README.md' 'dist\README.md' -Force }
+# 目录版（onedir）：产物在 dist\BambuSmartTuner\，依赖在同级 _internal\
+$appDir = 'dist\BambuSmartTuner'
+New-Item -ItemType Directory -Force -Path "$appDir\rules" | Out-Null
+Copy-Item 'rules\BambuRules.json' "$appDir\rules\BambuRules.json" -Force
+if (Test-Path 'README.md') { Copy-Item 'README.md' "$appDir\README.md" -Force }
 # Studio 定位表：EXE 优先读同目录 data\studio_ui.json，方便自己就地改
 if (Test-Path 'data\studio_ui.json') {
-    New-Item -ItemType Directory -Force -Path 'dist\data' | Out-Null
-    Copy-Item 'data\studio_ui.json' 'dist\data\studio_ui.json' -Force
+    New-Item -ItemType Directory -Force -Path "$appDir\data" | Out-Null
+    Copy-Item 'data\studio_ui.json' "$appDir\data\studio_ui.json" -Force
 }
-# 收款码：放到 dist\assets\donate.png，换图不用重打包（EXE 同目录优先）
+# 收款码：放到 exe 同级 assets\donate.png，换图不用重打包（EXE 同目录优先）
 if (Test-Path 'assets\donate.png') {
-    New-Item -ItemType Directory -Force -Path 'dist\assets' | Out-Null
-    Copy-Item 'assets\donate.png' 'dist\assets\donate.png' -Force
-        if (Test-Path 'assets\app.png') { Copy-Item 'assets\app.png' 'dist\assets\app.png' -Force }
+    New-Item -ItemType Directory -Force -Path "$appDir\assets" | Out-Null
+    Copy-Item 'assets\donate.png' "$appDir\assets\donate.png" -Force
+        if (Test-Path 'assets\app.png') { Copy-Item 'assets\app.png' "$appDir\assets\app.png" -Force }
 }
 
-$exe = Get-Item 'dist\BambuSmartTuner.exe'
+$exe = Get-Item "$appDir\BambuSmartTuner.exe"
 Write-Host ''
 Write-Host '============================================================' -ForegroundColor Green
 Write-Host ("  打包完成：{0}" -f $exe.FullName) -ForegroundColor Green
-Write-Host ("  体积：{0:N1} MB" -f ($exe.Length / 1MB)) -ForegroundColor Green
-Write-Host '  规则库：dist\rules\BambuRules.json（直接编辑这份）' -ForegroundColor Green
+Write-Host ("  目录：{0}（onedir，整个目录一起分发）" -f (Resolve-Path $appDir)) -ForegroundColor Green
+$total = (Get-ChildItem $appDir -Recurse -File | Measure-Object Length -Sum).Sum
+Write-Host ("  总体积：{0:N1} MB（主程序 {1:N1} MB）" -f ($total / 1MB), ($exe.Length / 1MB)) -ForegroundColor Green
+Write-Host ("  规则库：{0}\rules\BambuRules.json（直接编辑这份）" -f $appDir) -ForegroundColor Green
 Write-Host '============================================================' -ForegroundColor Green

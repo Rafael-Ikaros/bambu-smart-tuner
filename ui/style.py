@@ -7,6 +7,8 @@ v1.3 起不再走「工程师控制台」风格：底色调成偏暖的浅灰蓝
 
 from __future__ import annotations
 
+import re
+
 from PySide6.QtGui import QFont
 from PySide6.QtWidgets import QApplication
 
@@ -209,6 +211,14 @@ QTextEdit, QPlainTextEdit, QTextBrowser {{
     border-radius: 12px;
     padding: 8px;
 }}
+/* 参数表下方的详情条：比正文小一号、浅底色，不抢表格的高度 */
+QPlainTextEdit#rowdetail {{
+    background: #f8fafd;
+    border: 1px solid {BORDER};
+    border-radius: 10px;
+    padding: 6px 9px;
+    color: #37425a;
+}}
 
 /* ---------- 滚动条：细、无箭头 ---------- */
 QScrollBar:vertical {{ background: transparent; width: 11px; margin: 2px; }}
@@ -242,11 +252,35 @@ QToolTip {{
 """
 
 
-def apply_theme(app: QApplication) -> None:
-    """统一字体 + 配色。字体按 Windows 常见顺序回退。"""
+def scaled_qss(qss: str, zoom: float) -> str:
+    """按 zoom 缩放 QSS 里所有 px 数值（字号、内边距、圆角、边框）。
+
+    v1.3.1：界面缩放只做这一件事 —— 把 QSS 里的 px 等比放大，
+    布局本身交给 Qt 的 layout 去适配，所以文字和控件会一起变大，
+    不会出现「字大了但按钮没变、被截一半」。
+    """
+    if abs(zoom - 1.0) < 1e-6:
+        return qss
+
+    def _sub(m):
+        value = float(m.group(1))
+        scaled = value * zoom
+        if abs(scaled - round(scaled)) < 0.05:
+            return f"{int(round(scaled))}px"
+        return f"{scaled:.1f}px"
+
+    return re.sub(r"(-?\d+(?:\.\d+)?)px", _sub, qss)
+
+
+def apply_theme(app: QApplication, zoom: float = 1.0) -> None:
+    """统一字体 + 配色。字体按 Windows 常见顺序回退。
+
+    zoom：界面缩放（0.8~1.6）。QSS 里的 px 与基础字号一起放大。
+    """
+    zoom = max(0.8, min(1.6, float(zoom or 1.0)))
     for family in ("Microsoft YaHei UI", "Microsoft YaHei", "Segoe UI", "Noto Sans CJK SC"):
         f = QFont(family, 10)
         if QFont(f).exactMatch() or family == "Microsoft YaHei UI":
-            app.setFont(QFont(family, 10))
+            app.setFont(QFont(family, max(7.0, 10.0 * zoom)))
             break
-    app.setStyleSheet(QSS)
+    app.setStyleSheet(scaled_qss(QSS, zoom))

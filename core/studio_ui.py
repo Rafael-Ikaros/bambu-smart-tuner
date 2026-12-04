@@ -52,6 +52,18 @@ class UiSpot:
         return self.tab
 
     @property
+    def short_path(self) -> str:
+        """表格里用的短版：界面上没有的开关别写一整句话，把列宽留给别人。
+
+        完整说明仍在 path / note 里，tooltip 和详情条用全文。
+        """
+        if self.hidden:
+            return "界面没有"
+        if self.group:
+            return f"{self.tab} › {self.group}"
+        return self.tab
+
+    @property
     def search_hint(self) -> str:
         """粘进 Studio 搜索框就能跳到这条设置的词。"""
         if self.hidden:

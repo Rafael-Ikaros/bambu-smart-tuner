@@ -61,6 +61,21 @@ BUILTIN_POLICY: dict = {
     # 小于 300 mm² 的悬垂、30 mm 以内的桥接，拓竹基本能自己扛过去。
     "min_overhang_area_mm2": 300.0,     # 上部悬垂绝对面积门槛（mm²）
     "bridge_need_mm": 30.0,             # 最长桥接跨度超过这个值就必须托
+    # v1.3.1：三条判据各自补「绝对量下限」，压掉小件误触发。
+    #   ① 下部（60% 高度以下）悬垂不再按上部面积全算，按权重折算 ——
+    #      以前 hi_area 为 0 时直接回退成「全部悬垂面积」，底部一圈外扩
+    #      就被当成上部悬垂，5 cm 的小件也会长出一片支撑。
+    #   ② 占比判据只有在面积也够 120 mm² 时才算数：小件表面积小，
+    #      100 mm² 的悬垂就能算出 8% 的占比，光看比例必然误判。
+    #   ③ 桥接判据要求这条悬垂面本身有面积，避免一条细边把整件判成要托。
+    # v1.3.2：三档都往下松了一格 —— v1.3.1 收得太紧，粉丝反馈
+    #         「优化完支撑不起效」（上部悬垂 581 mm² 却因为工程里
+    #         enable_support=0 被判成不用托）。下部计权 0.5→0.6、
+    #         占比下限 150→120、细边门槛 20→12，既保住小件不乱开，
+    #         又不会把真有悬垂的中件漏掉。
+    "low_overhang_weight": 0.6,         # 下部悬垂计权系数（0 = 完全不算）
+    "ratio_min_area_mm2": 120.0,        # 占比判据的绝对面积下限（mm²）
+    "bridge_min_area_mm2": 12.0,        # 桥接判据要求的最小悬垂面积（mm²）
     "overhang_ratio_critical": 0.18,    # 超过这个比例算"大悬垂"，支撑要加密
     "overhang_ratio_dense": 0.35,      # 超过这个比例支撑要很密
     "height_tall_mm": 90.0,            # 高度超过这个值支撑要更结实
@@ -314,7 +329,13 @@ def decide(profile: model_analysis.ModelProfile, *,
                         for o in profile.objects)
     hi_area = sum(max(float(getattr(o, "overhang_hi_area", 0.0) or 0.0), 0.0)
                   for o in profile.objects)
-    area_need = hi_area if hi_area > 1e-6 else overhang_area
+    # v1.3.1：下部悬垂不再「等量顶替」上部悬垂。
+    # 旧写法 hi_area 为 0（悬垂全在 60% 高度以下）时直接回退成 overhang_area，
+    # 等于把贴着底部的外扩面也算成「上部悬垂」→ 小件/带底座件一律被开支撑。
+    # 现在上部全算、下部按 low_overhang_weight 折算，两个数分开写进说明里。
+    low_area = max(overhang_area - hi_area, 0.0)
+    low_weight = float(p.get("low_overhang_weight", 0.5))
+    area_need = hi_area + low_area * low_weight
     bridge_span = float(getattr(profile, "max_bridge_span", 0.0) or 0.0)
 
     # ---- 1）要不要支撑
@@ -349,31 +370,47 @@ def decide(profile: model_analysis.ModelProfile, *,
     # 占比只在大件上兜底（大件全局悬垂多，容易整体塌）。
     min_area = float(p["min_overhang_area_mm2"])
     bridge_need = float(p["bridge_need_mm"])
+    ratio_min_area = float(p.get("ratio_min_area_mm2", min_area * 0.5))
+    bridge_min_area = float(p.get("bridge_min_area_mm2", 20.0))
     need_area = area_need >= min_area
-    need_bridge = bridge_span >= bridge_need
-    need_ratio = overhang_ratio >= ratio_enabled
+    need_bridge = bridge_span >= bridge_need and max(hi_area, low_area) >= bridge_min_area
+    # 占比判据只在「上部悬垂本身够一片」时才算数。
+    # v1.3.2：面积门槛从 area_need 改成 hi_area —— 小件的占比天然偏高，
+    # 底座一圈外扩（下部悬垂）就能把比例顶过 6%，按 area_need 算等于又把
+    # v1.3.1 刚摁住的「小件地平线外扩也长支撑」放回来。占比是给大件兜底的，
+    # 所以要求上部悬垂自己也达到 ratio_min_area。
+    need_ratio = overhang_ratio >= ratio_enabled and hi_area >= ratio_min_area
     enable = bool(need_area or need_bridge or need_ratio)
 
-    geo_line = (f"上部悬垂 {area_need:.0f} mm²（门槛 {min_area:.0f}）"
+    geo_line = (f"上部悬垂 {hi_area:.0f} mm²、下部悬垂 {low_area:.0f} mm²"
+                f"（按 {low_weight:g} 计权 → {area_need:.0f} mm²，门槛 {min_area:.0f}）"
                 f"、最长桥接 {bridge_span:.0f} mm（门槛 {bridge_need:.0f}）"
-                f"、悬垂占比 {overhang_ratio*100:.0f}%（门槛 {ratio_enabled*100:.0f}%）")
+                f"、悬垂占比 {overhang_ratio*100:.0f}%（门槛 {ratio_enabled*100:.0f}%，"
+                f"且需面积 ≥{ratio_min_area:.0f} mm²）")
 
-    # 用户在工程里明确关着支撑 → 一律不擅自打开。
-    # v1.2 最招骂的一处就是这里：模型本来不用支撑能打出来，工具反过来给它加上。
-    if user_enable is False:
-        if enable:
-            reasons.append(f"你工程里关着支撑，我按你的设置保持关闭（{geo_line}，"
-                           "理论上要托；塌了再把下拉选回「自动」或手动刷支撑）。")
-        else:
-            reasons.append(f"你工程里关着支撑，几何上也不需要（{geo_line}），保持关闭。")
+    # 工程里 enable_support=0 几乎总是 Bambu Studio 的默认值，不等于「用户明确关掉」。
+    # v1.3.1 把它当用户意愿 → 粉丝反馈「优化完支撑不起效」：上部悬垂 581 mm² 的件
+    # 算出要托，却因为工程里存着 0 就一个 op 都不写，Studio 打开支撑还是关的。
+    # 现在以几何为准：几何需要就打开，说明里写清楚怎么关回去；
+    # 几何不需要时照旧一个 op 都不写（v1.2 的乱开支撑就是靠这条摁住的）。
+    if user_enable is False and not enable:
+        reasons.append(f"工程里关着支撑，几何上也不需要（{geo_line}），保持关闭。")
         return SupportDecision(False, {}, reasons)
 
     if enable:
-        why = "上部悬垂面积超过门槛" if need_area else (
+        why = "悬垂面积超过门槛" if need_area else (
             "桥接跨度过长" if need_bridge else "悬垂占比偏高")
+        if user_enable is False:
+            reasons.append("工程里原本关着支撑（多为 Studio 默认值），但几何上需要托，"
+                           "已按几何打开；不想开就把「支撑」下拉选成「关闭」。")
         reasons.append(f"需要支撑：{why}。{geo_line}。")
     else:
         reasons.append(f"不需要支撑：{geo_line}，都在能自己打出来的范围内。")
+        if bridge_span >= bridge_need and not need_bridge:
+            # 跨度够但面积不够：那是「一条细边」，不是「一大片悬空」，别让它单独触发支撑
+            reasons.append(f"最长桥接 {bridge_span:.0f} mm 虽然超过 {bridge_need:.0f} mm，"
+                           f"但这条悬垂面只有 {max(hi_area, low_area):.0f} mm²"
+                           f"（细边门槛 {bridge_min_area:.0f} mm²），按细边处理，不单独长支撑。")
         # 明确不支撑：只把 enable_support 关掉，其余保持工程原值
         # 但用户自己在工程里开着支撑 → 不静默翻掉，只说明。
         if user_enable is True:
@@ -469,9 +506,17 @@ def decide(profile: model_analysis.ModelProfile, *,
         ops["support_critical_regions_only"] = {"set": False}
 
     # ---- 8）小悬垂忽略
+    # v1.3.1：只有「面积判据已经过线」时才顺手忽略零散小悬垂。
+    # 以前只要占比低于 18% 就写这条，结果一份「320 mm² 上部悬垂」的结论里
+    # 同时出现「需要支撑：面积超过门槛」和「忽略小悬垂面：不值得为它长支撑」，
+    # 用户看到的就是自相矛盾的解释。
     if overhang_ratio < float(p["overhang_ratio_critical"]):
-        ops["support_remove_small_overhang"] = {"set": True}
-        reasons.append("忽略小悬垂面：不值得为它单独长支撑。")
+        if need_area:
+            ops["support_remove_small_overhang"] = {"set": True}
+            reasons.append("悬垂集中在少数几处大面，顺手忽略其余零散小悬垂：它们自己能打出来。")
+        else:
+            ops["support_remove_small_overhang"] = {"set": False}
+            reasons.append("这次是被占比/桥接判据触发的，保留全部悬垂面，不忽略小悬垂。")
 
     # ---- 9）树状支撑细节（模型很高才生效）
     if height >= float(p["height_tall_mm"]):
@@ -489,8 +534,12 @@ def decide(profile: model_analysis.ModelProfile, *,
 
     # 定量参数（密度/间隙/形态/接触面/速度）统一由 core/support_model.py 决定，
     # 这里只交出「要不要支撑」和「悬垂判定角」两件事，避免三方抢写。
+    # v1.3.1：只交出「要不要支撑 / 判定角 / 要不要忽略零散小悬垂」三件事。
+    # 小悬垂这一条必须留下 —— 否则规则库默认的 true 会盖回来，
+    # 出现「需要支撑（占比触发）」和「忽略小悬垂」同时成立的矛盾结论。
     ops = {k: v for k, v in ops.items()
-           if k in ("enable_support", "support_threshold_angle")}
+           if k in ("enable_support", "support_threshold_angle",
+                    "support_remove_small_overhang")}
     return SupportDecision(True, ops, reasons)
 
 

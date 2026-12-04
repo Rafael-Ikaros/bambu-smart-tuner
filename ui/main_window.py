@@ -10,14 +10,18 @@ from datetime import datetime
 from pathlib import Path
 
 from PySide6.QtCore import Qt, QUrl
-from PySide6.QtCore import QThread, QTimer, Signal
-from PySide6.QtGui import QColor, QIntValidator, QDesktopServices, QFont, QPixmap, QTextCursor
+from PySide6.QtCore import QEvent, QSettings, QThread, QTimer, Signal
+from PySide6.QtGui import (QColor, QGuiApplication, QIntValidator, QDesktopServices,
+                           QFont, QKeySequence, QPixmap, QShortcut, QTextCursor)
 from PySide6.QtWidgets import (
+    QAbstractItemView,
+    QAbstractScrollArea,
+    QApplication,
     QButtonGroup, QCheckBox, QComboBox, QDialog, QFileDialog,
     QGridLayout,
     QGroupBox, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMainWindow,
     QMessageBox, QToolButton,
-    QFrame, QMenu, QPushButton, QRadioButton, QScrollArea, QSpinBox, QSplitter,
+    QFrame, QMenu, QPlainTextEdit, QPushButton, QRadioButton, QScrollArea, QSpinBox, QSplitter,
     QTableWidget, QTableWidgetItem,
     QTabWidget, QTextBrowser, QTextEdit, QTreeWidget, QTreeWidgetItem,
     QVBoxLayout, QWidget,
@@ -127,6 +131,43 @@ class _SliceWorker(QThread):
         self.done.emit(res)
 
 
+def _settings() -> QSettings:
+    """界面偏好（缩放档位等）统一存这里；显式给组织/应用名，免得打包后写不进去。"""
+    return QSettings("Bambu Smart Tuner", "Bambu Smart Tuner")
+
+
+class _BriefView(QTextBrowser):
+    """结论放大窗口的正文：Ctrl+滚轮缩放（把 ±1 档的意图交给外层统一处理）。
+
+    用 QTextBrowser 而不是 QLabel：它自带滚动条，长文本不会像 QLabel 那样
+    被父控件高度裁掉；字号缩放也只需要改一层 QSS。
+    """
+
+    zoom_step = Signal(int)
+
+    def __init__(self, body: str, parent=None):
+        super().__init__(parent)
+        self.setOpenExternalLinks(False)
+        self.setReadOnly(True)
+        self.setFrameShape(QFrame.Shape.NoFrame)
+        self.setHtml(body)
+        self.set_zoom(1.0)
+
+    def set_zoom(self, factor: float) -> None:
+        px = max(12, int(round(15 * factor)))
+        self.setStyleSheet(
+            f"QTextBrowser {{ background: #ffffff; border: 1px solid #e3e8f0;"
+            f" border-radius: 10px; padding: 10px 12px; font-size: {px}px;"
+            f" line-height: 160%; }}")
+
+    def wheelEvent(self, event):        # noqa: N802 - Qt 命名
+        if event.modifiers() & Qt.KeyboardModifier.ControlModifier:
+            self.zoom_step.emit(1 if event.angleDelta().y() > 0 else -1)
+            event.accept()
+            return
+        super().wheelEvent(event)
+
+
 class MainWindow(QMainWindow):
     def __init__(self, engine: rules_engine.RulesEngine, rules_path: str | Path | None = None):
         super().__init__()
@@ -151,7 +192,9 @@ class MainWindow(QMainWindow):
                             + (f" {_ver}" if _ver else "")
                             + " — 拓竹 3mf 智能调参")
         self.resize(1440, 960)
-        self.setMinimumSize(1180, 720)
+        # 1280×800 的笔记本是主力人群；1180 的旧下限在 1280 屏上要顶满屏边，
+        # 而布局本身（顶部两列 + 浮动分隔条）在 1040 宽仍然排得下。
+        self.setMinimumSize(1040, 680)
         self.setAcceptDrops(True)
 
         self.tabs = QTabWidget()
@@ -163,14 +206,52 @@ class MainWindow(QMainWindow):
         self.btn_donate.setToolTip("如果这个小工具帮你省了时间，可以请作者喝杯咖啡。")
         self.btn_donate.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_donate.clicked.connect(self._show_donate)
-        self.tabs.setCornerWidget(self.btn_donate, Qt.Corner.TopRightCorner)
+
+        # v1.3.1：界面缩放。Ctrl+= / Ctrl+- / Ctrl+0，或点右上角「A±」；
+        # 逐档 80%~160%，设置记在 QSettings 里，下次打开还是这个大小。
+        self._ui_zoom = 1.0
+        self.btn_zoom = QToolButton()
+        self.btn_zoom.setText("A±")
+        self.btn_zoom.setToolTip("界面缩放：Ctrl+= 放大，Ctrl+- 缩小，Ctrl+0 复位（80%~160%）")
+        self.btn_zoom.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_zoom.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        zoom_menu = QMenu(self.btn_zoom)
+        for pct in (80, 90, 100, 110, 125, 140, 160):
+            act = zoom_menu.addAction(f"{pct}%")
+            act.triggered.connect(lambda *_, p=pct: self._set_ui_zoom(p / 100.0))
+        zoom_menu.addSeparator()
+        act_reset = zoom_menu.addAction("复位 100%")
+        act_reset.triggered.connect(lambda *_: self._set_ui_zoom(1.0))
+        self._zoom_menu = zoom_menu
+        self.btn_zoom.setMenu(zoom_menu)
+        corner = QWidget()
+        corner_lay = QHBoxLayout(corner)
+        corner_lay.setContentsMargins(0, 0, 0, 0)
+        corner_lay.setSpacing(6)
+        corner_lay.addWidget(self.btn_zoom)
+        corner_lay.addWidget(self.btn_donate)
+        self.tabs.setCornerWidget(corner, Qt.Corner.TopRightCorner)
 
         self.tabs.addTab(self._build_work_tab(), "调参工作台")
         self.tabs.addTab(self._build_rules_tab(), "规则库预览")
         self.tabs.addTab(self._build_coverage_tab(), "参数覆盖清单")
         self.tabs.addTab(self._build_help_tab(), "使用说明 / 已知限制")
+        self.lbl_brief.installEventFilter(self)
+        self._install_zoom_shortcuts()
+        self._restore_ui_zoom()
+        self._restore_brief_fold()
 
         self.statusBar().showMessage("就绪")
+        # 表格宽度变了（拉窗口 / 拖分隔条）就重算列宽：依据列要跟着变宽，
+        # 否则拉大窗口后右边留一片空白、依据还是被截。防抖 120ms 避免拖动卡顿。
+        self._col_timer = QTimer(self)
+        self._col_timer.setSingleShot(True)
+        self._col_timer.setInterval(120)
+        self._col_timer.timeout.connect(self._on_col_resize)
+        for _w in ("table", "rp_table", "detail_tabs"):
+            _g = getattr(self, _w, None)
+            if _g is not None:
+                _g.installEventFilter(self)
         self._refresh_rules_controls()
         self._render_rules_preview()
         self._render_coverage()
@@ -181,6 +262,72 @@ class MainWindow(QMainWindow):
             shown = self.rules_path.name
         self._log(f"规则库：{shown}（改这个文件后到「规则库预览」页点「重新加载 JSON」）")
         self._log("第 1 步：点「加载 3mf」，选 Bambu Studio 保存的工程文件（.3mf / .bambu）。")
+
+    # ================================================================ 界面缩放
+
+    def _install_zoom_shortcuts(self) -> None:
+        for seq, delta in (("Ctrl+=", 0.1), ("Ctrl++", 0.1), ("Ctrl+-", -0.1)):
+            sc = QShortcut(QKeySequence(seq), self)
+            sc.activated.connect(lambda d=delta: self._zoom_ui(d))
+        sc0 = QShortcut(QKeySequence("Ctrl+0"), self)
+        sc0.activated.connect(lambda *_: self._set_ui_zoom(1.0))
+
+    def _zoom_ui(self, delta: float) -> None:
+        self._set_ui_zoom(self._ui_zoom + delta)
+
+    def _set_ui_zoom(self, zoom: float) -> None:
+        """整窗缩放：QSS 里的字号/内边距/圆角一起按比例放大，重启后保持。"""
+        zoom = max(0.8, min(1.6, round(float(zoom), 2)))
+        if abs(zoom - self._ui_zoom) < 1e-6:
+            return
+        self._ui_zoom = zoom
+        try:
+            from . import style as ui_style
+            app = QApplication.instance()
+            if app is not None:
+                ui_style.apply_theme(app, zoom=zoom)
+        except Exception:
+            pass
+        try:
+            _settings().setValue("ui/zoom", zoom)
+        except Exception:
+            pass
+        self.statusBar().showMessage(f"界面缩放 {int(round(zoom * 100))}%（Ctrl+0 复位）", 4000)
+        QTimer.singleShot(0, self._fit_brief)
+
+    def _restore_brief_fold(self) -> None:
+        # v1.3.2 回退界面后不再有折叠按钮；历史 QSettings 里可能留着 True，
+        # 读它会把结论卡直接藏起来（v1.3 的界面上没有入口能展开），所以直接不恢复。
+        return
+
+    def _restore_ui_zoom(self) -> None:
+        try:
+            z = float(_settings().value("ui/zoom", 1.0) or 1.0)
+        except (TypeError, ValueError):
+            z = 1.0
+        z = max(0.8, min(1.6, round(z, 2)))
+        if abs(z - 1.0) > 1e-6:
+            self._ui_zoom = 0.0          # 强制走一次应用流程
+            self._set_ui_zoom(z)
+            self._ui_zoom = z
+
+    def eventFilter(self, obj, event):       # noqa: N802 - Qt 命名
+        # 双击结论卡 = 放大查看（用户第一反应就是「点一下想看全」）
+        if obj is getattr(self, "lbl_brief", None) and \
+                event.type() == QEvent.Type.MouseButtonDblClick:
+            self._open_brief_window()
+            return True
+        if event.type() == QEvent.Type.Resize and obj in (
+                getattr(self, "table", None), getattr(self, "rp_table", None)):
+            self._col_timer.start()
+        return super().eventFilter(obj, event)
+
+    def _on_col_resize(self) -> None:
+        try:
+            self._autosize_columns()
+            self._fit_rp_columns()
+        except Exception:
+            pass
 
     # ================================================================ UI 搭建
 
@@ -225,9 +372,11 @@ class MainWindow(QMainWindow):
         self.vsplit = QSplitter(Qt.Orientation.Vertical)
         self.vsplit.setChildrenCollapsible(False)
         top = QWidget()
+        # 界面结构按 v1.3 原样：① 文件 → ② 机器与耗材 → ③ 模式 → 按钮条，单列自上而下。
+        # （v1.3.2 曾把 ①③ 并两列以压缩高度，粉丝反馈「ui 还要原来的样子」，已回退。）
         root_top = QVBoxLayout(top)
         root_top.setContentsMargins(0, 0, 0, 0)
-        root_top.setSpacing(10)
+        root_top.setSpacing(8)
         bottom = QWidget()
         root_bot = QVBoxLayout(bottom)
         root_bot.setContentsMargins(0, 0, 0, 0)
@@ -337,7 +486,10 @@ class MainWindow(QMainWindow):
         self.lbl_shape.setWordWrap(True)
         d.addWidget(self.lbl_shape, 2, 0, 1, 7)
 
-        self.chk_shape = QCheckBox("按模型形状自动微调（高瘦降加速度 / 平板加裙边 / 支撑重加大间隙）")
+        self.chk_shape = QCheckBox("按模型形状自动微调")
+        self.chk_shape.setToolTip(
+            "高瘦降加速度 / 平板加裙边 / 支撑重加大间隙。\n"
+            "勾选后按每件的形状分别调，取消则全工程用同一套。")
         self.chk_shape.setChecked(True)
         self.chk_shape.stateChanged.connect(lambda *_: self._reoptimize())
         self.chk_shape.setEnabled(False)
@@ -407,7 +559,7 @@ class MainWindow(QMainWindow):
         self.cmb_fan.currentIndexChanged.connect(lambda *_: self._reoptimize())
 
         # 圆柱 / 圆管的接缝：斜接缝（scarf）把竖线斜过去
-        self.chk_seam = QCheckBox("圆柱/圆管接缝做斜接（外壁能看出来一条竖线的件）")
+        self.chk_seam = QCheckBox("接缝做斜接（圆柱/圆管）")
         self.chk_seam.setChecked(True)
         self.chk_seam.setToolTip(
             "圆件没有棱角能藏接缝，只能靠斜接缝把竖线斜切过去。\n"
@@ -474,16 +626,21 @@ class MainWindow(QMainWindow):
         self.obj_tree.setColumnCount(5)
         self.obj_tree.setHeaderLabels(["对象", "尺寸 / 体积", "形状原型", "判定依据", "会怎么调"])
         self.obj_tree.setAlternatingRowColors(True)
-        self.obj_tree.setUniformRowHeights(True)
+        # 逐件明细只有十几行，长句折行比横向滚动更划算（「判定依据」「会怎么调」
+        # 本来就有 500 字，Stretch 列在 640 宽下只分到 100px，等于看不见）。
+        self.obj_tree.setUniformRowHeights(False)
+        self.obj_tree.setWordWrap(True)
+        self.obj_tree.setTextElideMode(Qt.TextElideMode.ElideRight)
         self.obj_tree.setRootIsDecorated(False)
         oh = self.obj_tree.header()
         oh.setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
         oh.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
-        oh.setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
+        oh.setSectionResizeMode(2, QHeaderView.ResizeMode.Interactive)
         oh.setSectionResizeMode(3, QHeaderView.ResizeMode.Stretch)
         oh.setSectionResizeMode(4, QHeaderView.ResizeMode.Stretch)
-        self.obj_tree.setMinimumHeight(96)
-        self.obj_tree.setMaximumHeight(170)
+        self.obj_tree.setColumnWidth(2, 130)
+        self.obj_tree.setMinimumHeight(120)
+        self.obj_tree.setMaximumHeight(340)
         ov.addWidget(self.obj_tree)
         # obj_box 放到下方「逐件明细」页签（见 _build_work_tab 底部）
 
@@ -495,15 +652,18 @@ class MainWindow(QMainWindow):
         self.deriv_tree.setColumnCount(4)
         self.deriv_tree.setHeaderLabels(["指标", "实测", "公式", "结论"])
         self.deriv_tree.setAlternatingRowColors(True)
-        self.deriv_tree.setUniformRowHeights(True)
+        self.deriv_tree.setUniformRowHeights(False)   # 公式/结论是长句，折行看全
+        self.deriv_tree.setWordWrap(True)
+        self.deriv_tree.setTextElideMode(Qt.TextElideMode.ElideRight)
         self.deriv_tree.setRootIsDecorated(False)
         dh = self.deriv_tree.header()
         dh.setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
-        dh.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
+        dh.setSectionResizeMode(1, QHeaderView.ResizeMode.Interactive)
         dh.setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
         dh.setSectionResizeMode(3, QHeaderView.ResizeMode.Stretch)
-        self.deriv_tree.setMinimumHeight(96)
-        self.deriv_tree.setMaximumHeight(230)
+        self.deriv_tree.setColumnWidth(1, 190)
+        self.deriv_tree.setMinimumHeight(120)
+        self.deriv_tree.setMaximumHeight(380)
         dv.addWidget(self.deriv_tree)
         # deriv_box 放到下方「推导复核」页签
 
@@ -588,18 +748,50 @@ class MainWindow(QMainWindow):
 
         # 结论卡：用户最想知道「这样调整后的结果」，不看参数值。
         # 固定在下方页签区最上面（不随 ①②③ 一起滚走），一眼就能看到。
+        # v1.3.1：改成「内容放得下就撑开、放不下就滚动」——
+        # 以前是 setFixedHeight 死高度，结论一多最后几行直接被裁掉，
+        # 而且 QLabel 不滚，用户只能看到半截字（BUG 反馈原话：无法滚动查看优化了什么）。
         self.brief_box = QGroupBox("优化完会是什么样（人话版）")
         bl = QVBoxLayout(self.brief_box)
-        bl.setContentsMargins(8, 4, 8, 6)
+        bl.setContentsMargins(6, 2, 6, 4)
+        bl.setSpacing(3)
+
+        brow = QHBoxLayout()
+        brow.setContentsMargins(0, 0, 0, 0)
+        brow.setSpacing(6)
+        self.lbl_brief_hint = QLabel("内容多的时候卡片里可以直接滚动查看。")
+        self.lbl_brief_hint.setObjectName("muted")
+        brow.addWidget(self.lbl_brief_hint, 1)
+        # 结论卡折叠按钮（v1.3.2 加的）按 v1.3 原样去掉：卡片高度本来就自适应，
+        # 折叠只是多一个入口，粉丝反馈界面还是原来的样子更顺眼。
+        self.btn_brief_fold = None
+        self.btn_brief_zoom = QPushButton("放大查看")
+        self.btn_brief_zoom.setObjectName("soft")
+        self.btn_brief_zoom.setToolTip(
+            "在新的窗口里看完整结论：字号可放大到 200%，Ctrl+滚轮缩放，可复制全文")
+        self.btn_brief_zoom.clicked.connect(self._open_brief_window)
+        brow.addWidget(self.btn_brief_zoom)
+        bl.addLayout(brow)
+
+        self.brief_scroll = QScrollArea()
+        self.brief_scroll.setObjectName("briefScroll")
+        self.brief_scroll.setWidgetResizable(True)
+        self.brief_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self.brief_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.brief_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        self.brief_scroll.setMinimumHeight(96)
         self.lbl_brief = QLabel("优化后会显示成一段人话结论：整体是不是更快/更结实、表面与附着变化、热床与风速、支撑好不好拆。")
         self.lbl_brief.setObjectName("muted")
         self.lbl_brief.setWordWrap(True)
         self.lbl_brief.setTextFormat(Qt.TextFormat.RichText)
-        # 固定高度而不是「最多这么高」：否则一换机型、结论多两行，
-        # 底下的 QTabWidget 会把这条挤到只剩一行，用户以为内容丢了。
-        self.lbl_brief.setFixedHeight(212)
-        bl.addWidget(self.lbl_brief)
-        self.brief_box.setFixedHeight(244)
+        self.lbl_brief.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.lbl_brief.setAlignment(Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft)
+        self.lbl_brief.setStyleSheet("background: transparent;")
+        self.lbl_brief.setFixedHeight(80)
+        self.brief_scroll.setWidget(self.lbl_brief)
+        bl.addWidget(self.brief_scroll, 1)
+        self._brief_html: str = ""
+        self._brief_zoom: float = 1.0
 
         # ---- ⑥ 操作按钮
         bar = QHBoxLayout()
@@ -658,26 +850,44 @@ class MainWindow(QMainWindow):
         self.table.setHeaderLabels(
             ["参数", "Studio 里在哪", "归属", "原始值", "优化后", "写入", "调整依据"])
         self.table.setAlternatingRowColors(True)
+        # 单行、可横向滚动：折行会让 200+ 行变成每行 50px，一屏只剩三行，
+        # 反而更「看不全」。这里保持一行 17px 的行密度，宽度不够就出横向滚动条，
+        # 全文另有两条出口：选中行 → 下方详情条；双击行 → 独立大窗。
         self.table.setUniformRowHeights(True)
+        self.table.setWordWrap(False)
+        self.table.setTextElideMode(Qt.TextElideMode.ElideRight)
         self.table.setRootIsDecorated(True)
-        self.table.setMinimumHeight(300)
-        self.table.setColumnWidth(0, 208)
-        self.table.setColumnWidth(1, 168)
-        self.table.setColumnWidth(2, 76)
-        self.table.setColumnWidth(3, 96)
-        self.table.setColumnWidth(4, 96)
-        self.table.setColumnWidth(5, 44)
+        self.table.setMinimumHeight(260)
         self.table.setAnimated(False)
         self.table.setIndentation(12)
-        self.table.setWordWrap(False)
         self.table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.table.customContextMenuRequested.connect(self._on_table_menu)
         hdr = self.table.header()
-        hdr.setSectionResizeMode(0, QHeaderView.ResizeMode.Interactive)
-        hdr.setSectionResizeMode(1, QHeaderView.ResizeMode.Interactive)
-        hdr.setSectionResizeMode(6, QHeaderView.ResizeMode.Stretch)
+        # 0/1/2/3/4 列由 _autosize_columns 按内容定宽；5 写入列窄；6 依据列吃掉
+        # 剩余宽度，最小 280px —— 小于它就横向滚动，用户拖列/拖条都能看全。
+        for c in (0, 1, 2, 3, 4):
+            hdr.setSectionResizeMode(c, QHeaderView.ResizeMode.Interactive)
+        hdr.setSectionResizeMode(5, QHeaderView.ResizeMode.Fixed)
+        hdr.setSectionResizeMode(6, QHeaderView.ResizeMode.Interactive)
+        hdr.setStretchLastSection(False)
+        self.table.setColumnWidth(1, 190)
+        self.table.setColumnWidth(5, 52)
+        self.table.setHorizontalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
         self.table.itemDoubleClicked.connect(self._on_table_double_click)
+        self.table.currentItemChanged.connect(self._on_row_selected)
         lv.addWidget(self.table, 1)
+
+        # 行详情条（v1.3.2 加的那条 QPlainTextEdit）按 v1.3 原样撤掉：
+        # 界面回到「1.3 版那个样子」，纵向空间全留给参数表。
+        # 对象仍保留（字段齐全、_on_row_selected 照旧往里填），只是不进布局、不显示；
+        # 想看整行全文照样双击那一行，弹的是可缩放的大窗。
+        self.lbl_row_detail = QPlainTextEdit()
+        self.lbl_row_detail.setObjectName("rowdetail")
+        self.lbl_row_detail.setReadOnly(True)
+        self.lbl_row_detail.setVisible(False)
+        self.lbl_rowinfo = QLabel("0 行")
+        self.lbl_rowinfo.setObjectName("muted")
+        filt.addWidget(self.lbl_rowinfo)
         # 参数对比 / 逐件明细 / 推导复核 / 真机同步 收进页签：
         # 默认只给「参数对比」，其余三块留给想复核的人，界面不至于一屏堆满。
         self.detail_tabs = QTabWidget()
@@ -714,6 +924,8 @@ class MainWindow(QMainWindow):
         self.verify_tree = QTreeWidget()
         self.verify_tree.setRootIsDecorated(False)
         self.verify_tree.setAlternatingRowColors(True)
+        self.verify_tree.setUniformRowHeights(False)
+        self.verify_tree.setWordWrap(True)     # 「表格里的值」/「文件里的值」是长串
         self.verify_tree.setColumnCount(4)
         self.verify_tree.setHeaderLabels(["参数", "表格里的值", "文件里的值", "结果"])
         vh = self.verify_tree.header()
@@ -737,19 +949,23 @@ class MainWindow(QMainWindow):
         self.split.addWidget(right)
         self.split.setStretchFactor(0, 3)
         self.split.setStretchFactor(1, 2)
-        self.split.setSizes([880, 460])
+        # 参数表是主战场：左边给足宽度（7 列才不会挤），日志收窄
+        self.split.setSizes([1010, 350])
         root_bot.addWidget(self.brief_box)
         root_bot.addWidget(self.split, 1)
         self.top_scroll = QScrollArea()
         self.top_scroll.setWidgetResizable(True)
         self.top_scroll.setFrameShape(QFrame.Shape.NoFrame)
         self.top_scroll.setWidget(top)
-        self.top_scroll.setMinimumHeight(220)
+        self.top_scroll.setMinimumHeight(160)
         self.vsplit.addWidget(self.top_scroll)
         self.vsplit.addWidget(bottom)
         self.vsplit.setStretchFactor(0, 0)
         self.vsplit.setStretchFactor(1, 1)
-        self.vsplit.setSizes([430, 720])
+        # v1.3 的分隔比例是 [272, 567]；配置区改回单列后内容高约 690px，
+        # 272 只能露四成、还得滚两屏。这里取中间值：配置区给 380（一屏半），
+        # 表格留 600（二十多行），两边都不用反复滚。
+        self.vsplit.setSizes([380, 600])
         root.addWidget(self.vsplit, 1)
         return w
 
@@ -785,6 +1001,14 @@ class MainWindow(QMainWindow):
         for c in (self.rp_printer, self.rp_filament, self.rp_nozzle, self.rp_mode,
                   self.rp_custom, self.rp_shape):
             c.currentIndexChanged.connect(lambda *_: self._render_rules_preview())
+        # 一行 6 个下拉 + 6 个标签 + 2 个按钮，按内容排下来最小宽 1287，
+        # 1280 屏直接装不下。改成只保证 8 个字宽，剩下的靠 tooltip / 下拉本身看全。
+        for c in (self.rp_printer, self.rp_filament, self.rp_nozzle, self.rp_mode,
+                  self.rp_custom, self.rp_shape):
+            c.setMinimumContentsLength(8)
+            c.setSizeAdjustPolicy(
+                QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+            c.setMinimumWidth(96)
 
         btn_reload_rules = QPushButton("重新加载 JSON")
         btn_reload_rules.clicked.connect(self.on_reload_rules)
@@ -821,11 +1045,19 @@ class MainWindow(QMainWindow):
         self.rp_table.setAlternatingRowColors(True)
         self.rp_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         h = self.rp_table.horizontalHeader()
-        h.setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
-        h.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
-        h.setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
-        h.setSectionResizeMode(3, QHeaderView.ResizeMode.ResizeToContents)
-        h.setSectionResizeMode(4, QHeaderView.ResizeMode.Stretch)
+        # 0–3 按内容定宽（渲染完再 clamp），4「依据」吃剩余宽度、最少 240px；
+        # 以前 4 列是 Stretch，231 行里最长的 967px 依据只分到 100px，全被省略。
+        for c in (0, 1, 2, 3):
+            h.setSectionResizeMode(c, QHeaderView.ResizeMode.Interactive)
+        h.setSectionResizeMode(4, QHeaderView.ResizeMode.Interactive)
+        self.rp_table.setWordWrap(False)
+        self.rp_table.setTextElideMode(Qt.TextElideMode.ElideRight)
+        # 不按内容算最小宽：5 列内容把整页最小值顶到 1287，窗口就再也缩不到小屏上，
+        # 干脆让它跟着视口走、装不下就出横向滚动条。
+        self.rp_table.setSizeAdjustPolicy(
+            QAbstractScrollArea.SizeAdjustPolicy.AdjustIgnored)
+        self.rp_table.setMinimumWidth(240)
+        self.rp_table.itemDoubleClicked.connect(self._on_rp_double_click)
         v.addWidget(self.rp_table, 1)
         return w
 
@@ -1238,7 +1470,8 @@ class MainWindow(QMainWindow):
                 res,
                 thermal_rows=getattr(res, "thermal_rows", None),
                 machine_note=getattr(res, "machine_sync_note", "") or "",
-                support_ease=getattr(res, "support_ease", "standard") or "standard")
+                support_ease=getattr(res, "support_ease", "standard") or "standard",
+                support_line=getattr(res, "support_line", "") or "")
         except Exception:
             self.lbl_brief.setText("结论卡生成失败（不影响优化结果，详情见日志）。")
             self._log("结论卡生成失败：\n" + traceback.format_exc(), "warn")
@@ -1247,24 +1480,137 @@ class MainWindow(QMainWindow):
         rest = lines[1:]
         html_parts = [f"<b>{html.escape(head)}</b>"]
         html_parts += [f"· {html.escape(x)}" for x in rest]
-        self.lbl_brief.setText("<br>".join(html_parts))
+        self._brief_html = "<br>".join(html_parts)
+        self.lbl_brief.setText(self._brief_html)
         self._fit_brief()
 
     def _fit_brief(self) -> None:
-        """按当前文字实际需要的高度固定结论卡：既不被下面的表格挤扁，也不截断最后一行。"""
+        """结论卡高度：内容放得下就按内容撑开，放不下就停在 300 并出滚动条。
+
+        v1.3.2：上限从 420 降到 300 —— 结论卡是「一眼看结论」，不该把参数表
+        挤出屏幕；要完整看就点「放大查看」或双击卡片，那里是独立大窗。
+
+        v1.3.1：以前是「按文字高度固定，但最多 420」，超过 420 的部分直接被
+        QLabel 裁掉且不能滚 —— 用户看到的最后一行是半句。现在：
+          · 标签高度 = 文字实际需要的高度（QLabel 放在 QScrollArea 里）
+          · 卡片高度 = min(实际高度, 420)，超出时滚动条自动出现
+        """
         if not hasattr(self, "lbl_brief"):
             return
+        if self.brief_scroll.isHidden():
+            return      # 折叠时不改高度，展开时再算一次
         try:
-            width = self.lbl_brief.width() or 1000
+            vp = self.brief_scroll.viewport().width() if hasattr(self, "brief_scroll") else 0
+            width = max(int(vp) - 12, 360)
             need = self.lbl_brief.heightForWidth(width)
             if need <= 0:
                 need = self.lbl_brief.sizeHint().height()
-            need = max(150, min(420, need + 10))
-            if abs(need - self.lbl_brief.height()) >= 4:
-                self.lbl_brief.setFixedHeight(need)
-                self.brief_box.setFixedHeight(need + 32)
+            need = max(64, int(need) + 6)
+            self.lbl_brief.setFixedHeight(need)
+            card = min(need + 2, 300)
+            self.brief_scroll.setFixedHeight(max(card, 96))
+            overflow = need + 2 > self.brief_scroll.height()
+            self.brief_scroll.setVerticalScrollBarPolicy(
+                Qt.ScrollBarPolicy.ScrollBarAsNeeded if overflow
+                else Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+            self.lbl_brief_hint.setText(
+                "内容比卡片高，按住滚轮或拖右侧滚动条往下看；想整段看清点「放大查看」。"
+                if overflow else "内容多的时候卡片里可以直接滚动查看。")
         except Exception:
             pass
+
+    def _toggle_brief_fold(self) -> None:
+        self._set_brief_folded(self.brief_scroll.isVisible())
+
+    def _set_brief_folded(self, folded: bool) -> None:
+        """收起结论卡，把高度让给参数表（减少「参数看不全」的纵向压力）。"""
+        self.brief_scroll.setVisible(not folded)
+        self.btn_brief_zoom.setVisible(not folded)
+        self.lbl_brief_hint.setVisible(not folded)
+        # 光藏内容还不够：QGroupBox 的空壳仍占着高度，表格一点没长。
+        # 折叠时把整卡压到只剩标题一行，展开时放开。
+        if folded:
+            self.brief_box.setMaximumHeight(
+                self.brief_box.fontMetrics().height() + 30)
+        else:
+            self.brief_box.setMaximumHeight(16777215)
+        btn = getattr(self, "btn_brief_fold", None)
+        if btn is not None:
+            btn.setText("展开" if folded else "收起")
+            btn.setToolTip(
+                "展开结论卡（人话版结论）" if folded
+                else "把结论卡收起来，把纵向空间让给下面的参数表（再点一次展开）")
+        try:
+            _settings().setValue("ui/brief_folded", bool(folded))
+        except Exception:
+            pass
+        if not folded:
+            QTimer.singleShot(0, self._fit_brief)
+
+    def resizeEvent(self, event) -> None:      # noqa: N802 - Qt 命名
+        super().resizeEvent(event)
+        self._fit_brief()
+
+    def _open_brief_window(self) -> None:
+        """放大查看结论：独立窗口，字号 90%~200%，Ctrl+滚轮，可复制全文。"""
+        self._build_brief_dialog().exec()
+
+    def _build_brief_dialog(self) -> QDialog:
+        """构造（而不弹出）结论放大窗口 —— 单拆出来是为了能测。"""
+        body = getattr(self, "_brief_html", "") or self.lbl_brief.text()
+        dlg = QDialog(self)
+        dlg.setWindowTitle("优化完会是什么样（人话版）· 放大查看")
+        dlg.resize(1000, 760)
+        v = QVBoxLayout(dlg)
+        v.setContentsMargins(14, 12, 14, 12)
+        v.setSpacing(8)
+
+        bar = QHBoxLayout()
+        lbl = QLabel("字号")
+        lbl.setObjectName("muted")
+        bar.addWidget(lbl)
+        btn_minus = QPushButton("A－")
+        btn_plus = QPushButton("A＋")
+        btn_reset = QPushButton("100%")
+        for b in (btn_minus, btn_plus, btn_reset):
+            b.setObjectName("soft")
+            bar.addWidget(b)
+        bar.addStretch(1)
+        btn_copy = QPushButton("复制全文")
+        btn_copy.setObjectName("soft")
+        btn_close = QPushButton("关闭")
+        btn_close.setObjectName("soft")
+        bar.addWidget(btn_copy)
+        bar.addWidget(btn_close)
+        v.addLayout(bar)
+
+        view = _BriefView(body, dlg)
+        v.addWidget(view, 1)
+
+        state = {"zoom": float(getattr(self, "_brief_zoom", 1.0))}
+
+        def apply_zoom(z: float) -> None:
+            z = max(0.9, min(2.0, round(z, 2)))
+            state["zoom"] = z
+            self._brief_zoom = z
+            view.set_zoom(z)
+            btn_reset.setText(f"{int(round(z * 100))}%")
+
+        btn_minus.clicked.connect(lambda *_: apply_zoom(state["zoom"] - 0.1))
+        btn_plus.clicked.connect(lambda *_: apply_zoom(state["zoom"] + 0.1))
+        btn_reset.clicked.connect(lambda *_: apply_zoom(1.0))
+        view.zoom_step.connect(lambda d: apply_zoom(state["zoom"] + 0.1 * d))
+        btn_copy.clicked.connect(lambda *_: (QGuiApplication.clipboard().setText(view.toPlainText()),
+                                             self.statusBar().showMessage("结论全文已复制到剪贴板", 4000)))
+        btn_close.clicked.connect(dlg.accept)
+        apply_zoom(state["zoom"])
+
+        # 供测试/后续调用取用
+        dlg.body_view = view
+        dlg.apply_zoom = apply_zoom
+        dlg.btn_zoom_in = btn_plus
+        dlg.btn_zoom_out = btn_minus
+        return dlg
 
     def _render_derivations(self, res=None) -> None:
         """把「按模型实测尺寸推导」的每一条填进表格。"""
@@ -1893,8 +2239,14 @@ class MainWindow(QMainWindow):
         for row in res.rows:
             if only_changed and not row.changed:
                 continue
-            if kw and kw not in row.label.lower() and kw not in row.key.lower():
-                continue
+            spot = studio_ui.info(row.key, fallback_label=row.label, group=row.group)
+            # 搜索不只认参数名/键名：分组名（「支撑」「热床与风速」）和 Studio 位置
+            # 也一起匹配，否则用户搜「支撑」找不到那几条名字里没写支撑的键。
+            if kw:
+                hay = " ".join((row.label, row.key, row.group_label, spot.path,
+                                spot.search_hint)).lower()
+                if kw not in hay:
+                    continue
             if scope_filter == scope.PROCESS and row.scope != scope.PROCESS:
                 continue
             if scope_filter == "readonly" and row.scope == scope.PROCESS:
@@ -1915,8 +2267,7 @@ class MainWindow(QMainWindow):
             else:
                 write = ""
                 reason = ""
-            spot = studio_ui.info(row.key, fallback_label=row.label, group=row.group)
-            item = QTreeWidgetItem([row.label, spot.path,
+            item = QTreeWidgetItem([row.label, spot.short_path,
                                      scope.SCOPE_LABEL.get(row.scope, row.scope),
                                      row.old_display, row.new_display, write, reason])
             item.setForeground(2, QColor(COLOR_MUTED if row.scope == scope.PROCESS else COLOR_WARN))
@@ -1945,13 +2296,135 @@ class MainWindow(QMainWindow):
             shown += 1
         for i in range(self.table.topLevelItemCount()):
             self.table.topLevelItem(i).setExpanded(True)
-        self.table.resizeColumnToContents(2)
-        self.table.resizeColumnToContents(3)
+        self._autosize_columns()
+        total = len(res.rows)
+        self.lbl_rowinfo.setText(
+            f"{shown} 行" if shown == total else f"{shown} / {total} 行")
+        self.lbl_rowinfo.setToolTip(f"共 {total} 行参数，当前筛出 {shown} 行")
+        self.lbl_row_detail.clear()
+
+    def _autosize_columns(self) -> None:
+        """按内容给 0–4 列定宽（带上限），6 列吃掉剩余宽度、最少 280px。
+
+        没有上限时一条 300 字的依据会把别的列挤成 0；反过来列宽合计如果正好
+        等于视口宽，长文本被 … 吃掉却不会出现横向滚动条 —— 这轮就是把这条
+        「合计 == 视口」的死路改掉：依据列不足 280px 时整体溢出，滚动条出现。
+        """
+        caps = {0: 210, 2: 96, 3: 130, 4: 150}
+        for c, cap in caps.items():
+            self.table.resizeColumnToContents(c)
+            w = min(max(self.table.columnWidth(c), 56), cap)
+            self.table.setColumnWidth(c, w)
+        used = sum(self.table.columnWidth(i) for i in range(6))
+        avail = self.table.viewport().width() - used
+        # 依据列取「90% 的行都能整句放下」的宽度，而不是最长那条的宽度：
+        # 最长的一条能到 2400px（一百多字），按它铺开的话得横拖两千像素才读得到，
+        # 等于把「看不全」换成了「看不懂」。真要读最长的，双击行看大窗。
+        fm = self.table.fontMetrics()
+        widths = []
+        for r in range(self.table.topLevelItemCount()):
+            group = self.table.topLevelItem(r)
+            for i in range(group.childCount()):
+                widths.append(fm.horizontalAdvance(group.child(i).text(6)))
+        need90 = 280
+        if widths:
+            widths.sort()
+            need90 = widths[min(len(widths) - 1, int(len(widths) * 0.9))]
+        # 空间富余就撑满（右边不留空白），不够就让「依据」按需加宽 → 横向滚动条出现，
+        # 绝不能钳在 avail：钳住会让合计正好等于视口，Qt 认为放得下，长文本继续被 … 吃掉。
+        widest = max(need90, avail) if need90 > avail else avail
+        self.table.setColumnWidth(6, max(280, min(widest, 1400)))
+
+    def _row_detail_text(self, item: QTreeWidgetItem) -> str:
+        cols = [item.text(i) for i in range(self.table.columnCount())]
+        key = str(item.data(0, Qt.ItemDataRole.UserRole) or "")
+        spot = studio_ui.info(key, fallback_label=cols[0])
+        lines = [f"参数：{cols[0]}",
+                 f"键名：{key}",
+                 f"Studio 位置：{spot.path}"]
+        if spot.search_hint:
+            lines.append(f"在 Studio 搜索框里输入：{spot.search_hint}")
+        else:
+            lines.append("Studio 界面上没有这个开关（只能改文件）")
+        lines.append(f"归属：{cols[2]}")
+        lines.append(f"原始值：{cols[3]}")
+        lines.append(f"优化后：{cols[4]}")
+        if cols[5]:
+            lines.append(f"写入：{cols[5]}")
+        if cols[5] == "否":
+            tip = item.toolTip(5)
+            if tip:
+                lines.append(f"不写入的原因：{tip}")
+        if cols[6]:
+            lines.append("")
+            lines.append(f"调整依据：{cols[6]}")
+        return "\n".join(lines)
+
+    def _on_row_selected(self, cur: QTreeWidgetItem | None, _prev=None) -> None:
+        """选中一行就把 7 列全文摊到详情条：列宽再挤也读得到、能选中复制。"""
+        if cur is None:
+            self.lbl_row_detail.clear()
+            return
+        if not cur.data(0, Qt.ItemDataRole.UserRole):
+            self.lbl_row_detail.clear()   # 分组行没有内容
+            return
+        self.lbl_row_detail.setPlainText(self._row_detail_text(cur))
 
     def _on_table_double_click(self, item: QTreeWidgetItem, _col: int) -> None:
+        """双击参数行 → 独立大窗看全文（可选中复制）；双击分组行 → 折叠/展开。"""
         key = item.data(0, Qt.ItemDataRole.UserRole)
-        if key:
-            self._log(f"参数键名：{key}（Bambu Studio 开发者模式里可搜到这个键）")
+        if not key:
+            item.setExpanded(not item.isExpanded())
+            return
+        text = self._row_detail_text(item)
+        self._log(f"参数键名：{key}（Bambu Studio 开发者模式里可搜到这个键）")
+        self._show_text_dialog(f"参数详情 — {item.text(0)}（{key}）", text, 820, 460)
+
+    def _show_text_dialog(self, title: str, text: str, w: int = 820, h: int = 460) -> None:
+        """只读大窗：字号可调、可全选复制，用于看被列宽截断的长内容。"""
+        dlg = self._build_text_dialog(title, text, w, h)
+        dlg.exec()
+
+    def _build_text_dialog(self, title: str, text: str, w: int = 820,
+                           h: int = 460) -> QDialog:
+        """拆出来是为了能在测试里拿到窗口而不阻塞在 exec()。"""
+        dlg = QDialog(self)
+        dlg.setWindowTitle(title)
+        dlg.resize(w, h)
+        v = QVBoxLayout(dlg)
+        v.setContentsMargins(12, 10, 12, 10)
+        v.setSpacing(8)
+        bar = QHBoxLayout()
+        btn_small = QPushButton("A－")
+        btn_big = QPushButton("A＋")
+        btn_copy = QPushButton("复制全文")
+        for b in (btn_small, btn_big, btn_copy):
+            b.setObjectName("soft")
+            bar.addWidget(b)
+        bar.addStretch(1)
+        btn_close = QPushButton("关闭")
+        bar.addWidget(btn_close)
+        v.addLayout(bar)
+        body = QPlainTextEdit()
+        body.setReadOnly(True)
+        body.setPlainText(text)
+        body.setLineWrapMode(QPlainTextEdit.LineWrapMode.WidgetWidth)
+        v.addWidget(body, 1)
+        state = {"px": 13}
+
+        def _zoom(d: int) -> None:
+            state["px"] = max(10, min(26, state["px"] + d))
+            f = body.font()
+            f.setPointSize(state["px"])
+            body.setFont(f)
+
+        btn_small.clicked.connect(lambda: _zoom(-1))
+        btn_big.clicked.connect(lambda: _zoom(+1))
+        btn_copy.clicked.connect(
+            lambda: QGuiApplication.clipboard().setText(body.toPlainText()))
+        btn_close.clicked.connect(dlg.accept)
+        dlg.body = body
+        return dlg
 
     def _on_table_menu(self, pos) -> None:
         """右键菜单：复制一行（参数/原值/新值/依据），或只复制键名。"""
@@ -2442,7 +2915,11 @@ class MainWindow(QMainWindow):
         for i, row in enumerate(rows):
             s = schema.PARAMS[row.key]
             if s.kind in (schema.ENUM, schema.BOOL) and s.choices:
-                rng = " / ".join(str(c) for c in s.choices[:8])
+                if len(s.choices) <= 4:
+                    rng = " / ".join(str(c) for c in s.choices)
+                else:   # 枚举动辄十几个值，全列出来列宽吃不消，前 3 个 + 总数够判断
+                    rng = " / ".join(str(c) for c in s.choices[:3]) + \
+                          f" … 共 {len(s.choices)} 项"
             elif s.kind == schema.ARRAY_FLOAT:
                 rng = f"{s.vmin:g} ~ {s.vmax:g}"
             elif s.kind in (schema.PCT, schema.PCT_NUM):
@@ -2454,7 +2931,45 @@ class MainWindow(QMainWindow):
                 it = QTableWidgetItem(text)
                 if c in (1, 2, 3):
                     it.setTextAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+                if text:
+                    it.setToolTip(text)      # 列再窄，悬停能看全文
                 self.rp_table.setItem(i, c, it)
+        self._fit_rp_columns()
+
+    def _fit_rp_columns(self) -> None:
+        """规则库预览表：0–3 列按内容定宽并设上限，第 4 列（依据）吃剩余宽度。"""
+        t = self.rp_table
+        for c, cap in ((0, 130), (1, 210), (2, 150), (3, 240)):
+            t.resizeColumnToContents(c)
+            t.setColumnWidth(c, min(max(t.columnWidth(c), 56), cap))
+        used = sum(t.columnWidth(i) for i in range(4))
+        avail = t.viewport().width() - used
+        fm = t.fontMetrics()
+        widths = []
+        for r in range(t.rowCount()):
+            it = t.item(r, 4)
+            if it is not None:
+                widths.append(fm.horizontalAdvance(it.text()))
+        need90 = 240
+        if widths:
+            widths.sort()
+            need90 = widths[min(len(widths) - 1, int(len(widths) * 0.9))]
+        widest = max(need90, avail) if need90 > avail else avail
+        t.setColumnWidth(4, max(240, min(widest, 1000)))
+
+    def _on_rp_double_click(self, item) -> None:
+        """规则库预览：双击任意单元格看这一行的全文（依据常有一两百字）。"""
+        if item is None:
+            return
+        r = item.row()
+        parts = []
+        for c in range(self.rp_table.columnCount()):
+            it = self.rp_table.item(r, c)
+            head = self.rp_table.horizontalHeaderItem(c).text()
+            parts.append(f"{head}：{it.text() if it else ''}")
+        self._show_text_dialog(
+            f"规则明细 — {self.rp_table.item(r, 1).text() if self.rp_table.item(r, 1) else ''}",
+            "\n".join(parts))
 
     def _preview_overlay(self) -> dict | None:
         name = self.rp_custom.currentData()

@@ -187,7 +187,8 @@ class TestUserThresholdAngle(unittest.TestCase):
         only_ratio = {"min_overhang_area_mm2": 1e9, "bridge_need_mm": 1e9}
         obj = model_analysis.ObjectProfile(
             oid="1", index=0, size_x=50, size_y=50, size_z=40,
-            min_z=0, max_z=40, volume=100_000, surface=20_000, overhang_area=900)
+            min_z=0, max_z=40, volume=100_000, surface=20_000, overhang_area=900,
+            overhang_hi_area=900)   # v1.3.2：占比判据改看上部悬垂，夹高上部面积
         profile = model_analysis.ModelProfile(
             objects=[obj], triangles=12, size_x=50, size_y=50, size_z=40,
             volume=obj.volume, surface=obj.surface,
@@ -225,13 +226,18 @@ class TestUserEnableSupport(unittest.TestCase):
         self.assertTrue(any("保持关闭" in r for r in decision.reasons),
                         decision.reasons)
 
-    def test_user_disabled_wins_even_when_geometry_wants_support(self):
-        """几何说该托、但用户关着 → 仍然不擅自打开，只写说明。"""
+    def test_geometry_overrides_project_default_off(self):
+        """几何说该托、工程里只是 Studio 默认的 0 → 按几何打开（v1.3.2）。
+
+        v1.3.1 把工程里的 enable_support=0 当成「用户明确关掉」，几何要托也
+        一个 op 都不写，粉丝反馈「优化完支撑不起效」。现在只有几何也不需要
+        时才保持关闭。
+        """
         decision = support_plan.decide(_heavy_profile(), mode="balanced",
                                        user_enable_support=False)
-        self.assertFalse(decision.enable)
-        self.assertNotIn("enable_support", decision.ops)
-        self.assertTrue(any("保持关闭" in r for r in decision.reasons),
+        self.assertTrue(decision.enable)
+        self.assertNotIn("enable_support", decision.ops)   # 开关交给 engine 打开
+        self.assertTrue(any("已按几何打开" in r for r in decision.reasons),
                         decision.reasons)
 
     def test_small_overhang_area_needs_no_support(self):

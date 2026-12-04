@@ -46,3 +46,8 @@ _t_verify.py
 _dump_det.py
 samples/*_optimized_*.3mf
 _slice_test/
+
+# ---- 本机环境目录（会话产物）----
+.dsh-pilot/
+_tts/
+_video/

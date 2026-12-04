@@ -103,6 +103,10 @@ class OptResult:
     ironing_choice: str = "keep"
     #: 用户手动指定的特殊模式说明（一项一行）
     special_notes: list[str] = field(default_factory=list)
+    #: 支撑开关这一次到底怎么定的（要开 / 不用开 / 你选的不动），一句人话进结论卡。
+    #: v1.3.3：以前只在日志里说，结论卡只提「好不好拆」却不说「开没开」——
+    #: 粉丝看到的就是「优化完支撑不起效」。
+    support_line: str = ""
     #: 耗材页处理方式（keep / file / new）与说明
     filament_mode: str = "file"
     filament_note: str = ""
@@ -486,6 +490,9 @@ class RulesEngine:
                     mode_angle = float(mode_angle)
                 except (TypeError, ValueError):
                     mode_angle = None
+                # v1.3.1：7.761 的支撑开关判定也要用同一个模式判定角，
+                # 否则精细/超精细/草稿档在「开不开支撑」这一步又退回 40° 的通用值。
+                self._mode_support_angle = mode_angle
                 ops, mnotes = shape_rules.suggest(
                     model_profile,
                     layer_height=float(values.get("layer_height", 0.2) or 0.2),
@@ -728,6 +735,7 @@ class RulesEngine:
         # ---- 7.76：支撑按模型尺寸定量（密度/间隙/安全距/形态）
         # 白名单先给两个决策键；support_model 算出什么就允许什么
         self._support_allowed = {"enable_support", "support_threshold_angle"}
+        self._support_line = ""
         # 支撑开关：auto = 按模型判断（默认）；on = 强制开启；off = 强制关闭
         _support_mode = (support_mode or "auto").lower()
         _support_before = support_model._truthy(values.get("enable_support"))
@@ -738,10 +746,12 @@ class RulesEngine:
                 self._apply_ops(values, reasons, {"enable_support": {"set": False}},
                                 "你选择强制关闭支撑", warnings, allow_preserve=True)
                 notes.append("支撑：按你的选择强制关闭（模型悬垂部分需要你自己处理）。")
+                self._support_line = "支撑：按你的选择强制关闭（悬垂部分需要你自己处理）。"
         elif _support_mode == "on" and not _support_before:
             self._apply_ops(values, reasons, {"enable_support": {"set": True}},
                             "你选择强制开启支撑", warnings, allow_preserve=True)
             notes.append("支撑：按你的选择强制开启。")
+            self._support_line = "支撑：按你的选择强制开启。"
         # 7.761：自动档先按几何决定「要不要开支撑、判定角多少」。
         # 不做这一步，「支撑根据模型调」只调了密度/形态，开关却一直不动 ——
         # 有悬垂的件照样一张支撑都不长，用户看到的就是「支撑还是不对」。
@@ -763,12 +773,22 @@ class RulesEngine:
                     user_threshold_angle=_ang((current or {}).get("support_threshold_angle")),
                     user_enable_support=(_support_in_project if current
                                          and "enable_support" in current else None),
-                    has_model=True)
+                    has_model=True,
+                    mode_angle=getattr(self, "_mode_support_angle", None))
                 if dec.ops:
                     self._support_allowed |= set(dec.ops)
                     self._apply_ops(values, reasons, dec.ops, "支撑按模型几何",
                                     warnings, allow_preserve=True, respect_locked=False)
                 notes.extend(dec.reasons[:3])
+                # 一句话交代「这次到底开没开」——结论卡要能直接看到，不能只躺在日志里
+                _why = (dec.reasons[0] if dec.reasons else "").strip()
+                for _pre in ("需要支撑：", "需要支撑:", "不需要支撑：", "不需要支撑:"):
+                    if _why.startswith(_pre):
+                        _why = _why[len(_pre):]
+                        break
+                # 只留第一句：后面的「判定角/底纹间距」属于调参细节，结论卡不摊开
+                _why = _why.split("。")[0]
+                _why = (_why[:70] + "…") if len(_why) > 70 else _why
                 if dec.enable and not _support_before:
                     self._support_allowed.add("enable_support")
                     self._apply_ops(values, reasons, {"enable_support": {"set": True}},
@@ -777,8 +797,17 @@ class RulesEngine:
                     warnings.append(
                         "模型有悬垂，已按几何自动开启支撑：请到 Bambu Studio 里看一眼支撑落点，"
                         "不该有支撑的位置用「阻止支撑」刷子刷掉，或在「支撑」下拉里选「强制关闭」。")
-                elif not dec.enable and _support_before and not _support_in_project:
-                    pass   # 用户/工程里本来就开着，几何说不用也不擅自关
+                    self._support_line = (
+                        "支撑：模型有悬垂，已自动开启（" + _why +
+                        "）。到 Studio 里看一眼落点，多余处用「阻止支撑」刷掉；不想开就在「支撑」下拉里选「强制关闭」。")
+                elif dec.enable:
+                    self._support_line = "支撑：几何上确实需要托（" + _why + "），保持开启。"
+                elif _support_before:
+                    self._support_line = (
+                        "支撑：几何上不需要托（" + _why +
+                        "），工程里原来开着就保留了；想关就在「支撑」下拉里选「强制关闭」。")
+                else:
+                    self._support_line = "支撑：不用加（" + _why + "）。"
             except Exception as exc:
                 warnings.append(f"支撑开关的几何判断失败（已保留原设置）：{exc}")
 
@@ -1047,6 +1076,7 @@ class RulesEngine:
             thermal=self._thermal_text,
             seam=self._seam_text,
             support_ease=support_ease,
+            support_line=getattr(self, "_support_line", ""),
             sources={k: self._sources.get(k, "保持工程原值（无需改动）")
                      for k in write_values},
         )

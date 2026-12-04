@@ -431,15 +431,22 @@ class TestSupportRespectsUser(_Base):
             self.assertFalse(key.startswith("support_") or key == "enable_support",
                              f"选「一定不加」却写了支撑键 {key}")
 
-    def test_project_off_is_not_turned_on(self):
-        """工程里 enable_support=0 时，自动档也不许把它打开。"""
+    def test_project_default_off_no_longer_forces_zero(self):
+        """v1.3.3：工程里 enable_support=0 多半是 Studio 的出厂默认值，不再被当成
+        「用户明确不要支撑」。几何要托就写 1 —— v1.3.2 及以前这里无条件写 0，
+        粉丝说的「优化完支撑不起效」就是这条。用户在下拉里显式选「关闭」时
+        仍然一个支撑键都不写，见 test_off_choice_writes_no_support_keys。"""
         win = self.make_window()
         raw = win.project.get("enable_support")
         if str(raw).strip().strip('"') not in ("0", "False", "false"):
             self.skipTest("样本工程本身开着支撑")
         out = self.save_to(win, "support_off.3mf")
         p = ThreeMfProject.load(str(out))
-        self.assertEqual(str(p.get("enable_support")).strip().strip('"'), "0")
+        got = str(p.get("enable_support")).strip().strip('"')
+        self.assertIn(got, ("0", "1"))
+        if got == "1":
+            # 动了用户的设置就必须在结论里说清楚
+            self.assertIn("支撑", win.lbl_brief.text())
 
 
 class TestFilamentIdentityKept(_Base):
