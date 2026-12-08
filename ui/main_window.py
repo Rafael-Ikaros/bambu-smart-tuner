@@ -90,9 +90,9 @@ class MainWindow(ProjectWorkflowMixin, ConfigControlsMixin, ResultPanelMixin, Ru
         body = QVBoxLayout()
         body.setContentsMargins(0, 0, 0, 0)
         body.setSpacing(0)
-        header = QFrame()
-        header.setObjectName("shellHeader")
-        top = QHBoxLayout(header)
+        self.shell_header = QFrame()
+        self.shell_header.setObjectName("shellHeader")
+        top = QHBoxLayout(self.shell_header)
         top.setContentsMargins(18, 9, 18, 9)
         self.page_title = QLabel(PAGES[0][2])
         self.page_title.setObjectName("pageTitle")
@@ -111,7 +111,7 @@ class MainWindow(ProjectWorkflowMixin, ConfigControlsMixin, ResultPanelMixin, Ru
         self.btn_update_pill.hide()
         self.btn_update_pill.clicked.connect(self._open_update_dialog)
         top.addWidget(self.btn_update_pill)
-        body.addWidget(header)
+        body.addWidget(self.shell_header)
         self.pages = QStackedWidget()
         self.pages.setObjectName("pages")
         self.pages.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Expanding)
@@ -126,7 +126,8 @@ class MainWindow(ProjectWorkflowMixin, ConfigControlsMixin, ResultPanelMixin, Ru
         self.nav_rail.theme_requested.connect(self._toggle_theme)
         self.nav_rail.zoom_requested.connect(self._set_ui_zoom)
         self.nav_rail.donate_requested.connect(self._show_donate)
-        for w in (self.lbl_brief, self.table, self.rp_table, self.brief_scroll, self.work_splitter):
+        for w in (self.shell_header, self.lbl_brief, self.table, self.rp_table,
+                  self.brief_scroll, self.work_splitter):
             w.installEventFilter(self)
 
     def check_for_updates(self, manual: bool = False) -> None:
@@ -233,7 +234,9 @@ class MainWindow(ProjectWorkflowMixin, ConfigControlsMixin, ResultPanelMixin, Ru
             self._open_brief_window()
             return True
         if kind == QEvent.Type.Resize:
-            if obj is self.work_splitter:
+            if obj is self.shell_header:
+                self.nav_rail.set_header_height(event.size().height())
+            elif obj is self.work_splitter:
                 self._fit_split()
                 self._col_timer.start()
             elif (obj in (self.table, self.rp_table, self.brief_scroll)

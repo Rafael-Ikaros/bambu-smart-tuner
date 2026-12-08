@@ -9,7 +9,10 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 import pytest
 from PySide6.QtCore import QPoint, QPointF, QRect, QSettings, Qt
 from PySide6.QtGui import QColor, QPalette, QTextDocument, QWheelEvent
-from PySide6.QtWidgets import QApplication, QComboBox, QMessageBox, QPushButton, QStyle, QStyleOptionButton
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import (
+    QApplication, QComboBox, QFrame, QMessageBox, QPushButton, QStyle, QStyleOptionButton,
+)
 
 from core import rules_engine, safety
 from tests._qt import dispose_window
@@ -189,6 +192,152 @@ def test_navigation_switches_all_four_pages(workbench):
         assert pages[index].isVisible()
         assert window.rect().contains(_window_rect(window, pages[index]))
         assert not any(pane.isVisible() for i, pane in enumerate(pages) if i != index)
+
+
+@pytest.mark.parametrize("zoom", [0.8, 1.0, 1.6])
+def test_rail_buttons_share_an_axis_and_header_baseline(workbench, zoom):
+    app, create, _ = workbench
+    window = create()
+    window.resize(1040, 680)
+    window._set_ui_zoom(zoom)
+    rail = window.nav_rail
+    rail.buttons[2].click()
+    app.processEvents()
+    assert rail.buttons[2].isChecked() and window.cov_tree.isVisible()
+
+    page_bounds = [_window_rect(rail, button) for button in rail.buttons]
+    tools = (rail.btn_theme, rail.btn_zoom, rail.btn_donate)
+    tool_bounds = [_window_rect(rail, button) for button in tools]
+    assert len({r.width() for r in page_bounds + tool_bounds}) == 1
+    centers = [r.center().x() for r in page_bounds + tool_bounds]
+    centers.extend((_window_rect(rail, rail.logo).center().x(), rail.rect().center().x()))
+    assert max(centers) - min(centers) <= 1
+    assert all(rail.rect().contains(rect) for rect in page_bounds + tool_bounds)
+    assert all(rect.height() == round(34 * zoom) for rect in tool_bounds)
+    assert all(button.iconSize().width() == round(20 * zoom) for button in rail.buttons)
+    assert all(button.iconSize().width() == round(18 * zoom) for button in tools)
+    assert rail.rect().bottom() - tool_bounds[-1].bottom() >= round(12 * zoom)
+
+    slot = rail.findChild(QFrame, "railLogoSlot")
+    header_line = rail.findChild(QFrame, "railHeaderDivider")
+    tool_line = rail.findChild(QFrame, "railToolDivider")
+    slot_rect = _window_rect(window, slot)
+    header_rect = _window_rect(window, window.shell_header)
+    assert slot_rect.top() == header_rect.top() and slot_rect.bottom() == header_rect.bottom()
+    assert _window_rect(window, header_line).bottom() == header_rect.bottom()
+    assert _window_rect(rail, header_line).left() == 0
+    assert header_line.width() == rail.contentsRect().width()
+    assert page_bounds[-1].bottom() < _window_rect(rail, tool_line).top()
+    assert _window_rect(rail, tool_line).bottom() < tool_bounds[0].top()
+
+
+def test_loaded_project_uses_two_rows_and_keeps_the_full_path(workbench):
+    app, create, _ = workbench
+    window = create()
+    card = window.project_drop_zone
+    empty_height = card.height()
+    assert card.empty_hint.isVisible() and not card.reload_button.isVisible()
+    assert card.load_button.geometry().top() > card.empty_hint.geometry().bottom()
+
+    name = "长文件名-" * 18 + "gear.3mf"
+    path = str(BUNDLED.with_name(name))
+    card.set_project(name, path, "1 个对象 · 未切片", [])
+    app.processEvents()
+    title, change, reload = (w.geometry() for w in (card.heading, card.load_button, card.reload_button))
+    assert title.left() < title.right() < change.left() < change.right() < reload.left()
+    centers = [r.center().y() for r in (title, change, reload)]
+    assert max(centers) - min(centers) <= 1
+    assert card.state.geometry().top() > max(r.bottom() for r in (title, change, reload))
+    assert card.state.isVisible() and card.empty_hint.isHidden() and card.warning.isHidden()
+    assert empty_height - card.height() >= 30
+    assert "…" in card.heading.text() and card.heading.text().endswith(".3mf")
+    assert card.heading.toolTip() == path and card.heading.accessibleName() == name
+    assert (card.load_button, card.reload_button) == (window.btn_load, window.btn_reload)
+
+    warning = "请检查此工程的耗材设置。" * 8
+    card.set_project(name, path, "1 个对象 · 未切片", [warning])
+    app.processEvents()
+    assert card.warning.isVisible() and warning in card.warning.text()
+    assert card.warning.geometry().top() > card.state.geometry().bottom()
+    assert card.warning.height() >= card.warning.heightForWidth(card.warning.width())
+    card.set_project("", "", "", [])
+    app.processEvents()
+    assert card.empty_hint.isVisible() and card.state.isHidden() and card.warning.isHidden()
+    assert card.reload_button.isHidden()
+    assert card.load_button.geometry().top() > card.empty_hint.geometry().bottom()
+    assert card.height() == empty_height
+
+
+def test_mode_rows_fill_the_same_width_after_zoom_and_theme_changes(workbench):
+    app, create, _ = workbench
+    window = create()
+    window.resize(1040, 680)
+    selector = window.mode_selector
+    rows = (("strength", "quality", "balanced", "speed"), ("draft", "fine", "ultrafine"))
+    for zoom, theme in ((1, "light"), (1.6, "dark"), (0.8, "light")):
+        window._set_ui_zoom(zoom)
+        window._set_theme(theme)
+        app.processEvents()
+        row_bounds = [[_window_rect(selector, selector.radios[key]) for key in keys] for keys in rows]
+        for bounds in row_bounds:
+            assert bounds[0].left() == 0 and bounds[-1].right() == selector.rect().right()
+            assert len({r.top() for r in bounds}) == len({r.bottom() for r in bounds}) == 1
+            assert max(r.width() for r in bounds) - min(r.width() for r in bounds) <= 1
+            assert all(left.right() < right.left() for left, right in zip(bounds, bounds[1:]))
+        assert row_bounds[0][0].bottom() < row_bounds[1][0].top()
+    assert selector.group.checkedButton() is selector.radios["balanced"]
+    selector.radios["ultrafine"].click()
+    assert selector.group.checkedButton() is selector.radios["ultrafine"]
+    assert selector.radios["ultrafine"].text() in selector.radios["ultrafine"].toolTip()
+
+
+def _chevron_size(toggle, theme, zoom):
+    # Limit the sample to the leading icon, excluding text, hover and focus borders.
+    inset = round(4 * zoom)
+    sample = toggle.grab(QRect(inset, inset, round(20 * zoom), toggle.height() - 2 * inset)).toImage()
+    ink = QColor(style.tokens(theme)["subtle"])
+    pixels = []
+    for y in range(sample.height()):
+        for x in range(sample.width()):
+            color = sample.pixelColor(x, y)
+            if max(abs(a - b) for a, b in zip(color.getRgb()[:3], ink.getRgb()[:3])) < 35:
+                pixels.append((x, y))
+    assert pixels, f"No {theme} chevron was painted at zoom {zoom}"
+    xs, ys = zip(*pixels)
+    return max(xs) - min(xs) + 1, max(ys) - min(ys) + 1
+
+
+def test_accordion_chevron_and_full_header_hit_target(workbench):
+    app, create, _ = workbench
+    window = create()
+    section = window.advanced_sections["environment"]
+    toggle = section.toggle
+    window.ed_room.setText("23")
+    assert section.badge.text() == "已改 1 项"
+    assert toggle.cursor().shape() == Qt.CursorShape.PointingHandCursor
+    for theme in ("light", "dark"):
+        window._set_theme(theme)
+        previous_size = 0
+        for zoom in (0.8, 1.6):
+            window._set_ui_zoom(zoom)
+            app.processEvents()
+            width, height = _chevron_size(toggle, theme, zoom)
+            assert width < height and height > previous_size
+            previous_size = height
+            badge = _window_rect(toggle, section.badge)
+            assert toggle.width() == section.contentsRect().width()
+            assert abs(badge.center().y() - toggle.rect().center().y()) <= 1
+            assert toggle.childAt(badge.center()) is None
+            QTest.mouseClick(toggle, Qt.MouseButton.LeftButton, pos=badge.center())
+            app.processEvents()
+            assert toggle.isChecked() and section.content.isVisible()
+            margins = section.body.contentsMargins()
+            assert margins.left() > margins.right() and margins.bottom() > 0
+            width, height = _chevron_size(toggle, theme, zoom)
+            assert width > height
+            toggle.setFocus()
+            QTest.keyClick(toggle, Qt.Key.Key_Space)
+            assert not toggle.isChecked() and section.content.isHidden()
 
 
 def test_advanced_counts_and_wheel_protection(workbench):

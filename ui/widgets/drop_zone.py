@@ -1,6 +1,6 @@
 """Pinned project picker and local file drop target."""
 
-from PySide6.QtCore import QEvent, Qt, Signal
+from PySide6.QtCore import QCoreApplication, QEvent, Qt, Signal
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QSizePolicy, QVBoxLayout
 
 
@@ -23,7 +23,10 @@ class ProjectDropZone(QFrame):
         self.heading.setTextFormat(Qt.TextFormat.PlainText)
         self.heading.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         self.heading.installEventFilter(self)
-        layout.addWidget(self.heading)
+        self._heading_row = QHBoxLayout()
+        self._heading_row.setSpacing(6)
+        self._heading_row.addWidget(self.heading, 1)
+        layout.addLayout(self._heading_row)
 
         self.empty_hint = QLabel("拖入 .3mf 或 .bambu 文件")
         self.empty_hint.setObjectName("muted")
@@ -34,16 +37,15 @@ class ProjectDropZone(QFrame):
         layout.addWidget(self.state)
         self.state.hide()
 
-        row = QHBoxLayout()
-        row.setSpacing(6)
+        self._empty_actions = QHBoxLayout()
         self.load_button = QPushButton("加载 3mf…")
         self.reload_button = QPushButton("重新读取")
         for button in (self.load_button, self.reload_button):
             button.setObjectName("soft")
-        row.addWidget(self.load_button)
-        row.addWidget(self.reload_button)
-        row.addStretch()
-        layout.addLayout(row)
+        self._heading_row.addWidget(self.reload_button)
+        self._empty_actions.addWidget(self.load_button)
+        self._empty_actions.addStretch()
+        layout.addLayout(self._empty_actions)
         self.reload_button.hide()
         self.warning = QLabel()
         self.warning.setObjectName("warn")
@@ -54,6 +56,14 @@ class ProjectDropZone(QFrame):
 
     def set_project(self, name: str, path: str, state: str, warnings: list[str]) -> None:
         loaded = bool(path)
+        if self.property("loaded") != loaded:
+            if loaded:
+                self._heading_row.insertWidget(1, self.load_button)
+            else:
+                self._empty_actions.insertWidget(0, self.load_button)
+            vertical_margin = 6 if loaded else 10
+            self.layout().setContentsMargins(12, vertical_margin, 12, vertical_margin)
+            self.layout().setSpacing(3 if loaded else 6)
         self._file_name = name
         self._update_heading()
         self.heading.setAccessibleName(name or "工程文件")
@@ -65,7 +75,11 @@ class ProjectDropZone(QFrame):
         self.reload_button.setVisible(loaded)
         self.warning.setText("⚠ " + " / ".join(warnings) if warnings else "")
         self.warning.setVisible(bool(warnings))
-        self._set_style_state("loaded", loaded)
+        if self._set_style_state("loaded", loaded):
+            for button in (self.load_button, self.reload_button):
+                button.style().unpolish(button)
+                button.style().polish(button)
+                QCoreApplication.sendEvent(button, QEvent(QEvent.Type.StyleChange))
 
     def _update_heading(self) -> None:
         text = self._file_name or "工程文件"
@@ -85,12 +99,14 @@ class ProjectDropZone(QFrame):
             if url.isLocalFile() and url.toLocalFile().lower().endswith((".3mf", ".bambu"))
         ), "")
 
-    def _set_style_state(self, name: str, active: bool) -> None:
+    def _set_style_state(self, name: str, active: bool) -> bool:
         if self.property(name) != active:
             self.setProperty(name, active)
             self.style().unpolish(self)
             self.style().polish(self)
             self.update()
+            return True
+        return False
 
     def dragEnterEvent(self, event):
         if self._supported_path(event):

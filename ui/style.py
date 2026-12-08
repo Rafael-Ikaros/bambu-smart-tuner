@@ -46,6 +46,7 @@ _SHEET = Template("""
 QWidget { color: $text; font-size: 13px; }
 QMainWindow, QDialog, QStackedWidget#pages, QWidget#workbench { background-color: $bg; }
 QFrame#navRail { background: $rail; border: none; border-right: 1px solid $border; }
+QFrame#railHeaderDivider, QFrame#railToolDivider { background: $border; border: none; }
 QFrame#shellHeader { background: $surface; border: none; border-bottom: 1px solid $border; }
 QLabel, QCheckBox, QRadioButton, QTabBar { background: transparent; }
 QLabel#pageTitle { font-size: 19px; font-weight: 700; }
@@ -66,6 +67,7 @@ QFrame#configPanel { border: none; border-right: 1px solid $border; }
 QFrame#configActions { background: $surface; border: none; border-top: 1px solid $border; }
 QFrame#configActions QPushButton#soft { padding: 4px 6px; }
 QFrame#projectDropZone { background: $surface_alt; border: 1px solid $border; border-radius: 7px; }
+QFrame#projectDropZone[loaded="true"] QPushButton#soft { min-height: 17px; padding: 2px 6px; }
 QFrame#projectDropZone[loaded="false"] { background: $accent_soft; border: 1px dashed $accent; }
 QFrame#projectDropZone[dragging="true"] { background: $accent_soft; border: 2px solid $accent; }
 QFrame#collapsibleSection { border: none; border-top: 1px solid $border; background: $surface; }
@@ -104,7 +106,13 @@ QPushButton#updatePill {
 QPushButton#updatePill:hover { border-color: $accent; }
 QPushButton#updatePill:pressed { color: $on_accent; background: $accent; border-color: $accent; }
 QPushButton#brandVersionBtn:focus, QPushButton#updatePill:focus { border-color: $accent; }
-QToolButton#accordionToggle { border: none; background: transparent; font-weight: 600; padding: 2px; }
+QToolButton#accordionToggle {
+    border: 1px solid transparent; border-radius: 5px; background: transparent;
+    font-weight: 600; min-height: 24px; padding: 4px 0px;
+}
+QToolButton#accordionToggle:hover { background: $surface_alt; }
+QToolButton#accordionToggle:focus { border-color: $accent; }
+QToolButton#accordionToggle:pressed { background: $accent_soft; }
 QToolButton#railPage, QToolButton#railTool {
     border: 1px solid transparent; background: transparent; color: $subtle; padding: 2px;
 }
@@ -113,6 +121,7 @@ QToolButton#railPage:checked { background: $accent_soft; color: $accent_text; fo
 QToolButton#railPage:hover, QToolButton#railTool:hover { background: $surface_alt; color: $text; }
 QToolButton#railPage:focus, QToolButton#railTool:focus { border-color: $accent; }
 QToolButton::menu-indicator { image: none; }
+QToolButton#railTool::menu-indicator { width: 0px; height: 0px; }
 
 QLineEdit, QComboBox, QSpinBox, QDoubleSpinBox {
     min-height: 20px; padding: 3px 7px; background: $surface; color: $text;

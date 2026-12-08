@@ -3,7 +3,10 @@ from __future__ import annotations
 
 from PySide6.QtCore import QPointF, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QColor, QIcon, QPainter, QPainterPath, QPen, QPixmap
-from PySide6.QtWidgets import QButtonGroup, QFrame, QLabel, QMenu, QToolButton, QVBoxLayout
+from PySide6.QtWidgets import (
+    QButtonGroup, QFrame, QLabel, QMenu, QStyle, QStyleOptionToolButton, QStylePainter,
+    QToolButton, QVBoxLayout,
+)
 
 from ui import style
 
@@ -67,6 +70,14 @@ def _icon(name: str, color: str, size: int) -> QIcon:
             for sign in (-1, 1):
                 line(12 + sign * x * 7, 12 + sign * y * 7,
                      12 + sign * x * 9.5, 12 + sign * y * 9.5)
+    elif name == "zoom":
+        path.moveTo(2, 18)
+        path.lineTo(7, 6)
+        path.lineTo(12, 18)
+        line(4, 14, 10, 14)
+        line(15, 10, 22, 10)
+        line(18.5, 6.5, 18.5, 13.5)
+        line(15, 16, 22, 16)
     elif name == "cup":
         path.moveTo(3, 7)
         path.lineTo(16, 7)
@@ -82,6 +93,21 @@ def _icon(name: str, color: str, size: int) -> QIcon:
     return QIcon(pixmap)
 
 
+class _ZoomButton(QToolButton):
+    def paintEvent(self, event) -> None:
+        option = QStyleOptionToolButton()
+        self.initStyleOption(option)
+        # Center the icon across the full button while keeping native menu activation.
+        icon = self.icon()
+        option.icon = QIcon()
+        option.text = ""
+        painter = QStylePainter(self)
+        painter.drawComplexControl(QStyle.ComplexControl.CC_ToolButton, option)
+        rect = QStyle.alignedRect(option.direction, Qt.AlignmentFlag.AlignCenter,
+                                  option.iconSize, self.rect())
+        icon.paint(painter, rect, mode=QIcon.Mode.Normal if self.isEnabled() else QIcon.Mode.Disabled)
+
+
 class NavRail(QFrame):
     page_requested = Signal(int)
     theme_requested = Signal()
@@ -92,14 +118,26 @@ class NavRail(QFrame):
         super().__init__(parent)
         self.setObjectName("navRail")
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(5, 12, 5, 8)
-        layout.setSpacing(5)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(0)
+        self._logo_slot = QFrame()
+        self._logo_slot.setObjectName("railLogoSlot")
+        logo_layout = QVBoxLayout(self._logo_slot)
+        logo_layout.setContentsMargins(0, 0, 0, 0)
+        logo_layout.setSpacing(0)
         self.logo = QLabel()
         self.logo.setAccessibleName("Bambu Smart Tuner")
         self.logo.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.logo.setMinimumSize(0, 0)
         self._logo = QPixmap(str(logo_path)) if logo_path else QPixmap()
-        layout.addWidget(self.logo)
-        layout.addSpacing(9)
+        logo_layout.addWidget(self.logo, 1)
+        self._header_divider = self._divider("railHeaderDivider")
+        logo_layout.addWidget(self._header_divider)
+        layout.addWidget(self._logo_slot)
+        self.set_header_height(48)
+
+        self._pages_layout = QVBoxLayout()
+        layout.addLayout(self._pages_layout)
         self.group = QButtonGroup(self)
         self.group.setExclusive(True)
         self.buttons = []
@@ -110,14 +148,19 @@ class NavRail(QFrame):
             btn.setCheckable(True)
             self.group.addButton(btn, i)
             self.buttons.append(btn)
-            layout.addWidget(btn)
+            self._pages_layout.addWidget(btn, alignment=Qt.AlignmentFlag.AlignHCenter)
         self.group.idClicked.connect(self.page_requested)
         self.buttons[0].setChecked(True)
         layout.addStretch()
+
+        self._tools_layout = QVBoxLayout()
+        self._tool_divider = self._divider("railToolDivider")
+        self._tools_layout.addWidget(self._tool_divider, alignment=Qt.AlignmentFlag.AlignHCenter)
+        layout.addLayout(self._tools_layout)
         self.btn_theme = self._button("railTool", "切换主题")
         self.btn_theme.clicked.connect(self.theme_requested)
-        layout.addWidget(self.btn_theme)
-        self.btn_zoom = self._button("railTool", "界面缩放（Ctrl+= / Ctrl+- / Ctrl+0）")
+        self._tools_layout.addWidget(self.btn_theme, alignment=Qt.AlignmentFlag.AlignHCenter)
+        self.btn_zoom = self._button("railTool", "界面缩放（Ctrl+= / Ctrl+- / Ctrl+0）", _ZoomButton)
         self.btn_zoom.setText("A±")
         self.btn_zoom.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         menu = QMenu(self.btn_zoom)
@@ -127,14 +170,24 @@ class NavRail(QFrame):
         menu.addSeparator()
         menu.addAction("复位 100%").triggered.connect(lambda: self.zoom_requested.emit(1.0))
         self.btn_zoom.setMenu(menu)
-        layout.addWidget(self.btn_zoom)
+        self._tools_layout.addWidget(self.btn_zoom, alignment=Qt.AlignmentFlag.AlignHCenter)
         self.btn_donate = self._button("railTool", "投喂作者")
         self.btn_donate.clicked.connect(self.donate_requested)
-        layout.addWidget(self.btn_donate)
+        self._tools_layout.addWidget(self.btn_donate, alignment=Qt.AlignmentFlag.AlignHCenter)
         self.refresh("light", 1.0)
 
-    def _button(self, role, title):
-        btn = QToolButton(self)
+    def set_header_height(self, height: int) -> None:
+        self._logo_slot.setFixedHeight(height)
+
+    @staticmethod
+    def _divider(name: str) -> QFrame:
+        divider = QFrame()
+        divider.setObjectName(name)
+        divider.setFixedHeight(1)
+        return divider
+
+    def _button(self, role, title, button_type=QToolButton):
+        btn = button_type(self)
         btn.setObjectName(role)
         btn.setToolTip(title)
         btn.setAccessibleName(title)
@@ -144,20 +197,34 @@ class NavRail(QFrame):
     def refresh(self, theme: str, zoom: float) -> None:
         colors = style.tokens(theme)
         self.setFixedWidth(round(66 * zoom))
-        side = round(23 * zoom)
+        self._header_divider.setFixedHeight(round(zoom))
+        self._pages_layout.setContentsMargins(0, round(10 * zoom), 0, 0)
+        self._pages_layout.setSpacing(round(5 * zoom))
+        self._tools_layout.setContentsMargins(0, 0, 0, round(12 * zoom))
+        self._tools_layout.setSpacing(round(5 * zoom))
+        button_width = round(54 * zoom)
+        page_side = round(20 * zoom)
         for btn, (name, _, _) in zip(self.buttons, PAGES):
+            btn.ensurePolished()
             color = colors["accent_text" if btn.isChecked() else "subtle"]
-            btn.setIcon(_icon(name, color, side))
-            btn.setIconSize(QSize(side, side))
-            btn.setFixedHeight(round(52 * zoom))
-        self.btn_theme.setIcon(_icon("sun" if theme == "dark" else "moon", colors["text_secondary"], side))
+            btn.setIcon(_icon(name, color, page_side))
+            btn.setIconSize(QSize(page_side, page_side))
+            btn.setFixedSize(button_width, round(52 * zoom))
+
+        tool_side = round(18 * zoom)
+        tool_height = round(34 * zoom)
+        self._tool_divider.setFixedWidth(tool_height)
+        self.btn_theme.setIcon(_icon("sun" if theme == "dark" else "moon",
+                                     colors["text_secondary"], tool_side))
         title = "切换至浅色主题" if theme == "dark" else "切换至深色主题"
         self.btn_theme.setToolTip(title)
         self.btn_theme.setAccessibleName(title)
-        self.btn_donate.setIcon(_icon("cup", colors["text_secondary"], side))
+        self.btn_zoom.setIcon(_icon("zoom", colors["text_secondary"], tool_side))
+        self.btn_donate.setIcon(_icon("cup", colors["text_secondary"], tool_side))
         for tool in (self.btn_theme, self.btn_zoom, self.btn_donate):
-            tool.setFixedHeight(round(32 * zoom))
-            tool.setIconSize(QSize(side, side))
+            tool.ensurePolished()
+            tool.setFixedSize(button_width, tool_height)
+            tool.setIconSize(QSize(tool_side, tool_side))
         if not self._logo.isNull():
             size = round(34 * zoom)
             pix = self._logo.scaled(size * 2, size * 2, Qt.AspectRatioMode.KeepAspectRatio,
