@@ -23,30 +23,30 @@ class ProjectDropZone(QFrame):
         self.heading.setTextFormat(Qt.TextFormat.PlainText)
         self.heading.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         self.heading.installEventFilter(self)
-        self._heading_row = QHBoxLayout()
-        self._heading_row.setSpacing(6)
-        self._heading_row.addWidget(self.heading, 1)
-        layout.addLayout(self._heading_row)
+        layout.addWidget(self.heading)
 
         self.empty_hint = QLabel("拖入 .3mf 或 .bambu 文件")
         self.empty_hint.setObjectName("muted")
         layout.addWidget(self.empty_hint)
+
+        actions = QHBoxLayout()
+        actions.setSpacing(6)
         self.state = QLabel("尚未加载工程")
         self.state.setObjectName("muted")
+        self.state.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
         self.state.setWordWrap(True)
-        layout.addWidget(self.state)
+        actions.addWidget(self.state)
         self.state.hide()
 
-        self._empty_actions = QHBoxLayout()
         self.load_button = QPushButton("加载 3mf…")
         self.reload_button = QPushButton("重新读取")
         for button in (self.load_button, self.reload_button):
             button.setObjectName("soft")
-        self._heading_row.addWidget(self.reload_button)
-        self._empty_actions.addWidget(self.load_button)
-        self._empty_actions.addStretch()
-        layout.addLayout(self._empty_actions)
+        actions.addWidget(self.load_button, 0, Qt.AlignmentFlag.AlignLeft)
+        actions.addWidget(self.reload_button)
+        layout.addLayout(actions)
         self.reload_button.hide()
+
         self.warning = QLabel()
         self.warning.setObjectName("warn")
         self.warning.setTextFormat(Qt.TextFormat.PlainText)
@@ -57,10 +57,6 @@ class ProjectDropZone(QFrame):
     def set_project(self, name: str, path: str, state: str, warnings: list[str]) -> None:
         loaded = bool(path)
         if self.property("loaded") != loaded:
-            if loaded:
-                self._heading_row.insertWidget(1, self.load_button)
-            else:
-                self._empty_actions.insertWidget(0, self.load_button)
             vertical_margin = 6 if loaded else 10
             self.layout().setContentsMargins(12, vertical_margin, 12, vertical_margin)
             self.layout().setSpacing(3 if loaded else 6)

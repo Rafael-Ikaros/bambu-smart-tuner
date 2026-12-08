@@ -11,7 +11,7 @@ from PySide6.QtCore import QPoint, QPointF, QRect, QSettings, Qt
 from PySide6.QtGui import QColor, QPalette, QTextDocument, QWheelEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import (
-    QApplication, QComboBox, QFrame, QMessageBox, QPushButton, QStyle, QStyleOptionButton,
+    QApplication, QComboBox, QFileDialog, QFrame, QMessageBox, QPushButton, QStyle, QStyleOptionButton,
 )
 
 from core import rules_engine, safety
@@ -231,41 +231,119 @@ def test_rail_buttons_share_an_axis_and_header_baseline(workbench, zoom):
     assert _window_rect(rail, tool_line).bottom() < tool_bounds[0].top()
 
 
-def test_loaded_project_uses_two_rows_and_keeps_the_full_path(workbench):
+@pytest.mark.parametrize("side_width", [340, 460])
+@pytest.mark.parametrize("theme", ["light", "dark"])
+def test_loaded_project_uses_two_rows_and_keeps_the_full_path(workbench, side_width, theme):
     app, create, _ = workbench
     window = create()
+    window._set_theme(theme)
+    app.processEvents()
+    window.work_splitter.moveSplitter(side_width, 1)
+    app.processEvents()
+    assert window.config_panel.width() == side_width
+
     card = window.project_drop_zone
     empty_height = card.height()
     assert card.empty_hint.isVisible() and not card.reload_button.isVisible()
-    assert card.load_button.geometry().top() > card.empty_hint.geometry().bottom()
+    assert _window_rect(card, card.load_button).top() > _window_rect(card, card.empty_hint).bottom()
 
-    name = "长文件名-" * 18 + "gear.3mf"
+    name = "overhang_rev12.3mf"
     path = str(BUNDLED.with_name(name))
-    card.set_project(name, path, "1 个对象 · 未切片", [])
+    status = "1 个对象 · 未切片"
+    card.set_project(name, path, status, [])
     app.processEvents()
-    title, change, reload = (w.geometry() for w in (card.heading, card.load_button, card.reload_button))
-    assert title.left() < title.right() < change.left() < change.right() < reload.left()
-    centers = [r.center().y() for r in (title, change, reload)]
+    title, state, change, reload = (
+        _window_rect(card, widget)
+        for widget in (card.heading, card.state, card.load_button, card.reload_button)
+    )
+    assert all(card.rect().contains(rect) for rect in (title, state, change, reload))
+    assert title.left() == state.left() and title.right() == reload.right()
+    assert title.bottom() < min(r.top() for r in (state, change, reload))
+    assert state.right() < change.left() and change.right() < reload.left()
+    centers = [r.center().y() for r in (state, change, reload)]
     assert max(centers) - min(centers) <= 1
-    assert card.state.geometry().top() > max(r.bottom() for r in (title, change, reload))
+    assert card.heading.isVisible() and card.load_button.isVisible() and card.reload_button.isVisible()
     assert card.state.isVisible() and card.empty_hint.isHidden() and card.warning.isHidden()
+    assert card.state.text() == status
+    assert (card.load_button.text(), card.reload_button.text()) == ("更换…", "重新读取")
     assert empty_height - card.height() >= 30
-    assert "…" in card.heading.text() and card.heading.text().endswith(".3mf")
+
+    available_text_width = card.heading.contentsRect().width() - 2 * card.heading.margin()
+    assert card.heading.text() == name
+    assert card.heading.fontMetrics().horizontalAdvance(name) <= available_text_width
     assert card.heading.toolTip() == path and card.heading.accessibleName() == name
     assert (card.load_button, card.reload_button) == (window.btn_load, window.btn_reload)
 
+    name = "shape_tower_overhang_plate.3mf"
+    path = str(BUNDLED.with_name(name))
+    card.set_project(name, path, status, [])
+    app.processEvents()
+    available_text_width = card.heading.contentsRect().width() - 2 * card.heading.margin()
+    metrics = card.heading.fontMetrics()
+    visible_title = metrics.elidedText(name, Qt.TextElideMode.ElideMiddle, available_text_width)
+    # The old title shared a row with both buttons, as the status label does now.
+    previous_title = metrics.elidedText(name, Qt.TextElideMode.ElideMiddle, card.state.width())
+    assert card.heading.text() == visible_title
+    assert metrics.horizontalAdvance(visible_title) <= available_text_width
+    assert len(visible_title.replace("…", "")) >= len(previous_title.replace("…", ""))
+    assert card.heading.toolTip() == path and card.heading.accessibleName() == name
+
+    name = "长文件名-" * 18 + "gear.3mf"
+    path = str(BUNDLED.with_name(name))
+    card.set_project(name, path, status, [])
+    app.processEvents()
+    available_text_width = card.heading.contentsRect().width() - 2 * card.heading.margin()
+    metrics = card.heading.fontMetrics()
+    assert metrics.horizontalAdvance(name) > available_text_width
+    visible_title = metrics.elidedText(name, Qt.TextElideMode.ElideMiddle, available_text_width)
+    assert card.heading.text() == visible_title
+    assert metrics.horizontalAdvance(visible_title) <= available_text_width
+    assert "…" in visible_title and visible_title.startswith("长文件名") and visible_title.endswith(".3mf")
+    assert card.heading.toolTip() == path and card.heading.accessibleName() == name
+
     warning = "请检查此工程的耗材设置。" * 8
-    card.set_project(name, path, "1 个对象 · 未切片", [warning])
+    card.set_project(name, path, status, [warning])
     app.processEvents()
     assert card.warning.isVisible() and warning in card.warning.text()
-    assert card.warning.geometry().top() > card.state.geometry().bottom()
+    assert _window_rect(card, card.warning).top() > max(r.bottom() for r in (state, change, reload))
     assert card.warning.height() >= card.warning.heightForWidth(card.warning.width())
     card.set_project("", "", "", [])
     app.processEvents()
     assert card.empty_hint.isVisible() and card.state.isHidden() and card.warning.isHidden()
     assert card.reload_button.isHidden()
-    assert card.load_button.geometry().top() > card.empty_hint.geometry().bottom()
+    assert _window_rect(card, card.load_button).top() > _window_rect(card, card.empty_hint).bottom()
     assert card.height() == empty_height
+
+
+def test_project_card_buttons_load_replace_and_reload_from_disk(workbench, tmp_path, monkeypatch):
+    app, create, _ = workbench
+    window = create()
+    card = window.project_drop_zone
+    tower = BUNDLED.with_name("shape_tower_overhang.3mf")
+    replacement = tmp_path / tower.name
+    replacement.write_bytes(tower.read_bytes())
+    selections = iter((BUNDLED, replacement))
+    monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *args: (str(next(selections)), ""))
+
+    QTest.mouseClick(card.load_button, Qt.MouseButton.LeftButton)
+    app.processEvents()
+    first = window.project
+    assert first.path == BUNDLED.resolve()
+    assert card.heading.toolTip() == str(first.path)
+
+    QTest.mouseClick(card.load_button, Qt.MouseButton.LeftButton)
+    app.processEvents()
+    replaced = window.project
+    assert replaced.path == replacement.resolve() and replaced.entries != first.entries
+    assert card.heading.toolTip() == str(replaced.path)
+
+    replacement.write_bytes(BUNDLED.read_bytes())
+    QTest.mouseClick(card.reload_button, Qt.MouseButton.LeftButton)
+    app.processEvents()
+    assert window.project is not replaced
+    assert window.project.path == replaced.path
+    assert window.project.entries == first.entries
+    assert card.heading.toolTip() == str(replaced.path)
 
 
 def test_mode_rows_fill_the_same_width_after_zoom_and_theme_changes(workbench):
