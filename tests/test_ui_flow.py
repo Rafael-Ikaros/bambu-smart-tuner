@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import json
+from itertools import combinations
 import os
 import sys
 import tempfile
@@ -15,6 +16,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
+from PySide6.QtCore import QPoint, QRect  # noqa: E402
 from PySide6.QtWidgets import QApplication, QMessageBox  # noqa: E402
 
 from core import rules_engine, thermal  # noqa: E402
@@ -195,16 +197,35 @@ class TestBedFollowsProject(_Base):
 
 class TestLayoutNotOverlapping(_Base):
     def test_row_controls_do_not_overlap(self):
-        """v1.2 首版把新控件塞到已有行上，打印板下拉被「原始值」标签压住。"""
+        """展开所有微调分组后，控件在配置栏内横向完整且彼此不重叠。"""
         win = self.make_window()
-        row = [win.cmb_bed, win.ed_room, win.cmb_fan, win.cmb_ease]
-        rects = [(w.geometry().left(), w.geometry().right()) for w in row]
-        for i in range(len(rects)):
-            for j in range(i + 1, len(rects)):
-                self.assertLess(rects[i][1], rects[j][0],
-                                f"{i} 与 {j} 横向重叠：{rects[i]} / {rects[j]}")
-        self.assertNotEqual(win.cmb_bed.geometry().top(), win.lbl_raw.geometry().top(),
-                            "「原始值」标签和打印板那一行撞了")
+        win.resize(1040, 680)
+        for section in win.advanced_sections.values():
+            section.set_expanded(True)
+        _app.processEvents()
+        viewport = win.config_scroll.viewport()
+        content = win.config_scroll.widget()
+        controls = (
+            win.cmb_printer, win.cmb_filament, win.cmb_nozzle, win.cmb_bed,
+            win.cmb_support, win.cmb_ease, win.ed_room, win.cmb_fan, win.cmb_hotend,
+            win.chk_shape, win.chk_seam, win.cmb_iron, win.chk_iron_auto,
+            win.cmb_custom, win.btn_sync_fil, win.cmb_fil_mode, win.btn_special,
+            win.chk_timecap, win.ed_out, win.chk_custom_profile, win.lbl_raw,
+        )
+        rects = {}
+        for widget in controls:
+            name = self._control_name(win, widget)
+            self.assertTrue(widget.isVisibleTo(content), name)
+            rect = QRect(widget.mapTo(content, QPoint()), widget.size())
+            self.assertGreater(rect.width(), 0, name)
+            self.assertGreaterEqual(rect.left(), 0, name)
+            self.assertLess(rect.right(), viewport.width(), name)
+            rects[name] = rect
+        for (first, a), (second, b) in combinations(rects.items(), 2):
+            self.assertFalse(a.intersects(b), f"{first} / {second}: {a} / {b}")
+
+    def _control_name(self, win, widget):
+        return next(name for name, value in vars(win).items() if value is widget)
 
     def test_detail_boxes_live_in_tabs(self):
         win = self.make_window()
@@ -226,6 +247,7 @@ class TestOutputNaming(_Base):
         first = win._default_output()
         self.assertIn("_v2_", first.name)
         first.write_text("x", encoding="utf-8")
+        self.addCleanup(first.unlink, missing_ok=True)
         second = win._default_output()
         self.assertNotEqual(first, second)
         self.assertNotEqual(Path(PROJ), first)
