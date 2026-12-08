@@ -12,9 +12,8 @@ from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import QFileDialog, QMessageBox
 
 from core import (
-    detector, filament_check, filament_write, hardware, ironing, machine_sync, model_analysis,
-    preset_diff, preset_names, report, safety, scope, seam_plan, slice_check,
-    support_model, thermal, threemf,
+    detector, filament_check, filament_write, hardware, machine_sync, model_analysis,
+    preset_diff, preset_names, report, safety, scope, slice_check, threemf,
 )
 from ui.panels.config_panel import refresh_config_panel
 
@@ -357,10 +356,7 @@ class ProjectWorkflowMixin:
         try:
             fp_before = safety.fingerprint()
             written, skipped = self.project.apply(
-                self.result.write_values,
-                allow_missing=(thermal.STANDARD_KEYS | machine_sync.SYNC_KEYS
-                               | seam_plan.STANDARD_KEYS | support_model.SUPPORT_KEYS
-                               | ironing.STANDARD_KEYS))
+                self.result.write_values, allow_missing=self.result.allow_missing)
             # v1.2：同步机器页（机型/工艺前缀/板面尺寸/机器上限）。
             # 不做这一步，Studio 打开时按机器页认机型，会把参数按机器预设盖回默认值
             # —— 这正是用户说的「选了机型后 3mf 不对应 / 手选机型参数变回默认」。

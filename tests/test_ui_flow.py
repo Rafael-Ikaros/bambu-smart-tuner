@@ -19,13 +19,13 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6.QtCore import QPoint, QRect  # noqa: E402
 from PySide6.QtWidgets import QApplication, QMessageBox  # noqa: E402
 
-from core import rules_engine, thermal  # noqa: E402
+from core import rules_engine, studio_env, thermal  # noqa: E402
 from core.threemf import ThreeMfProject  # noqa: E402
 from tests._qt import dispose_window  # noqa: E402
 from ui.main_window import MainWindow  # noqa: E402
 
 RULES = str(ROOT / "rules" / "BambuRules.json")
-from tests._sample import PROJ as _SAMPLE  # noqa: E402
+from tests._sample import BUNDLED, PROJ as _SAMPLE  # noqa: E402
 PROJ = str(_SAMPLE)
 
 _app = QApplication.instance() or QApplication([])
@@ -78,12 +78,21 @@ class _Base(unittest.TestCase):
         self.addCleanup(dispose_window, win)
         return win
 
-    def make_window(self):
+    def make_project(self, **settings) -> Path:
+        directory = tempfile.TemporaryDirectory(prefix="bst_ui_fixture_")
+        self.addCleanup(directory.cleanup)
+        project = ThreeMfProject.load(BUNDLED)
+        project.settings.update(settings)
+        return project.save_as(Path(directory.name) / "input.3mf")
+
+    def make_window(self, project=PROJ, *, studio=None):
         win = self.new_window()
+        if studio is not None:
+            win._studio_cache = studio
         win.resize(1500, 980)
         win.show()
         _app.processEvents()
-        win.load_file(PROJ)
+        win.load_file(project)
         _app.processEvents()
         win.run_optimize(silent=True)
         _app.processEvents()
@@ -162,15 +171,23 @@ class TestBedFollowsProject(_Base):
 
     def test_after_load_bed_follows_project_value(self):
         """工程里的板本机认识就照它选；不认识就换一块它认识的（板温沿用原值）。"""
-        win = self.make_window()
-        want = thermal.bed_type_of(win.original_settings)
-        allowed = win._studio_plate_filter()
-        if allowed is None or want in allowed:
-            self.assertEqual(win._current_bed(), want)
-        else:
-            self.assertIn(win._current_bed(), allowed)
-            self.assertIsNotNone(win._bed_keep_temp(),
-                                 "换板子时必须记住原板温，否则会按新板基线悄悄改温度")
+        source = self.make_project(curr_bed_type="Supertack Plate", supertack_plate_temp=["60"])
+        for supported in (True, False):
+            with self.subTest(supported=supported):
+                plates = ("Textured PEI Plate",)
+                if supported:
+                    plates += ("Supertack Plate",)
+                win = self.make_window(source, studio=studio_env.StudioEnv(found=True, plates=plates))
+                want = thermal.bed_type_of(win.original_settings)
+                self.assertEqual(want, "Supertack Plate")
+                allowed = win._studio_plate_filter()
+                self.assertEqual(allowed, set(plates))
+                if supported:
+                    self.assertEqual(win._current_bed(), want)
+                else:
+                    self.assertIn(win._current_bed(), allowed)
+                    self.assertIsNotNone(win._bed_keep_temp(),
+                                         "换板子时必须记住原板温，否则会按新板基线悄悄改温度")
 
     def test_plate_temp_key_matches_projects_plate(self):
         win = self.make_window()
@@ -318,18 +335,39 @@ class TestVerifyTab(_Base):
 
     def test_room_temp_lands_in_plate_and_fan(self):
         """填了室温，热床温度必须真的写进文件（不是只显示在表里）。"""
-        win = self.make_window()
+        key = "textured_plate_temp"
+        source = self.make_project(
+            curr_bed_type="Textured PEI Plate", textured_plate_temp=["60"],
+            filament_type=["PETG"], filament_settings_id=["Fixture PETG"], fan_max_speed=["100"],
+        )
+        win = self.make_window(source, studio=studio_env.StudioEnv())
+        self.assertEqual(win._current_bed(), "Textured PEI Plate")
+        self.assertEqual(win.cmb_filament.currentData(), "PETG")
+        self.assertIsNone(win._current_fan_trim())
+        self.assertEqual(win._current_fil_mode(), "file")
+        self.assertIn(key, win.result.write_values, win.result.warnings)
+        self.assertIn("fan_max_speed", win.result.write_values, win.result.warnings)
+        base = self.save_to(win, "base.3mf")
+        base_settings = ThreeMfProject.load(base).settings
+        base_temp = _first(base_settings.get(key))
+        base_fan = _first(base_settings.get("fan_max_speed"))
+        self.assertGreater(base_temp, 0)
+        self.assertGreater(base_fan, 10)
         win.ed_room.setText("8")
         _app.processEvents()
         win.run_optimize(silent=True)
         _app.processEvents()
+        values = win.result.write_values
+        self.assertIn(key, values, win.result.warnings)
+        self.assertIn("fan_max_speed", values, win.result.warnings)
         out = self.save_to(win)
-        from core.threemf import ThreeMfProject
-        got = ThreeMfProject.load(str(out)).settings
-        key = PLATE_KEY.get(win.cmb_bed.currentData() or "Supertack Plate",
-                            "supertack_plate_temp")
-        temp = float(str(got.get(key, "0")).replace('"', '').strip("[]"))
+        got = ThreeMfProject.load(out).settings
+        temp = _first(got.get(key))
         self.assertGreater(temp, 60.0, f"室温 8°C 时热床仍是 {temp}°C，冷天修正没生效")
+        self.assertGreater(temp, base_temp)
+        self.assertEqual(temp, _first(values[key]))
+        self.assertEqual(_first(got.get("fan_max_speed")), base_fan - 10)
+        self.assertEqual(_first(got.get("fan_max_speed")), _first(values["fan_max_speed"]))
 
 
 class TestPlateDowngradeWhenStudioLacksIt(_Base):
@@ -337,7 +375,6 @@ class TestPlateDowngradeWhenStudioLacksIt(_Base):
     要换成能用的板，但**板温必须沿用原值**，不能按新板基线偷偷改温度。"""
 
     def _fake_env(self):
-        from core import studio_env
         return studio_env.StudioEnv(
             found=True, root="C:/Program Files/Bambu Studio", version="02.03.00.02",
             plates=("Textured PEI Plate", "Smooth PEI Plate / High Temp Plate",
@@ -345,11 +382,12 @@ class TestPlateDowngradeWhenStudioLacksIt(_Base):
             machines=("Bambu Lab P2S",))
 
     def test_downgrades_and_keeps_temp(self):
-        win = self.new_window()
-        win._studio_cache = self._fake_env()
-        win.resize(1500, 980)
-        win.show()
-        win.load_file(PROJ)
+        source = self.make_project(
+            curr_bed_type="Supertack Plate", supertack_plate_temp=["60"],
+            textured_plate_temp=["70"],
+        )
+        win = self.make_window(source, studio=self._fake_env())
+        self.assertEqual(thermal.bed_type_of(win.original_settings), "Supertack Plate")
         self.assertEqual(win._current_bed(), "Textured PEI Plate")
         self.assertEqual(win._bed_keep_temp(), 60.0)
         win.run_optimize(silent=True)
@@ -357,6 +395,9 @@ class TestPlateDowngradeWhenStudioLacksIt(_Base):
         self.assertIn("textured_plate_temp", vals)
         self.assertEqual(_first(vals["textured_plate_temp"]), 60.0,
                          "换板后板温应保持工程原值 60°C，而不是纹理板的 70°C")
+        saved = ThreeMfProject.load(self.save_to(win)).settings
+        self.assertEqual(thermal.bed_type_of(saved), "Textured PEI Plate")
+        self.assertEqual(_first(saved.get("textured_plate_temp")), 60.0)
 
     def test_dropdown_only_lists_known_plates(self):
         win = self.new_window()
@@ -477,10 +518,12 @@ class TestFilamentIdentityKept(_Base):
     """v1.3 反馈②：保存后耗材被换成通用预设、流量比丢失。"""
 
     def test_custom_filament_name_survives(self):
-        win = self.make_window()
+        filament_name = "Fixture Custom PLA"
+        source = self.make_project(filament_settings_id=[filament_name])
+        win = self.make_window(source)
         before = str(win.project.get("filament_settings_id") or "")
-        if "多彩屋" not in before:  # 换别的自建料名也算通过，只要不被改掉
-            self.assertNotIn("Bambu ", before)
+        self.assertEqual(json.loads(before), [filament_name])
+        self.assertNotIn("Bambu ", before)
         out = self.save_to(win, "fil_keep.3mf")
         p = ThreeMfProject.load(str(out))
         self.assertEqual(str(p.get("filament_settings_id") or ""), before)
