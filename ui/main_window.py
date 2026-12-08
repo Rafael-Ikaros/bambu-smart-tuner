@@ -6,11 +6,12 @@ from pathlib import Path
 from PySide6.QtCore import QEvent, Qt, QTimer
 from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (
-    QApplication, QFrame, QHBoxLayout, QLabel, QMainWindow, QSizePolicy, QSplitter,
+    QApplication, QFrame, QHBoxLayout, QLabel, QMainWindow, QPushButton, QSizePolicy, QSplitter,
     QStackedWidget, QVBoxLayout, QWidget,
 )
 
 from core import bambu_profiles, detector, hardware, rules_engine, threemf
+from core.version import APP_NAME, APP_VERSION
 from ui import icon, style
 from ui.dialogs.donate_dialog import show_donate
 from ui.pages.coverage_page import CoveragePageMixin
@@ -21,6 +22,7 @@ from ui.panels.config_panel import build_config_panel
 from ui.panels.result_panel import ResultPanelMixin
 from ui.preferences import settings as _settings
 from ui.project_workflow import ProjectWorkflowMixin
+from ui.update_controller import UpdateController
 from ui.widgets.drop_zone import ProjectDropZone
 from ui.widgets.nav_rail import NavRail, PAGES, ZOOM_LEVELS
 
@@ -53,8 +55,7 @@ class MainWindow(ProjectWorkflowMixin, ConfigControlsMixin, ResultPanelMixin, Ru
         except (TypeError, ValueError):
             self._ui_zoom = 1.0
         style.apply_theme(QApplication.instance(), self._ui_zoom, self._ui_theme)
-        version = str(self.rules.get("meta", {}).get("version", "")).strip()
-        self.setWindowTitle(f"Bambu Smart Tuner {version} — 拓竹 3mf 智能调参")
+        self.setWindowTitle(f"{APP_NAME} {APP_VERSION} — 拓竹 3mf 智能调参")
         self.setMinimumSize(1040, 680)
         self.resize(1440, 960)
         self.setAcceptDrops(True)
@@ -62,7 +63,7 @@ class MainWindow(ProjectWorkflowMixin, ConfigControlsMixin, ResultPanelMixin, Ru
         self._col_timer.setSingleShot(True)
         self._col_timer.setInterval(120)
         self._col_timer.timeout.connect(self._on_col_resize)
-        self._build_shell(version)
+        self._build_shell()
         self._install_zoom_shortcuts()
         self._restore_brief_fold()
         self._refresh_rules_controls()
@@ -74,8 +75,9 @@ class MainWindow(ProjectWorkflowMixin, ConfigControlsMixin, ResultPanelMixin, Ru
         self.statusBar().showMessage("就绪")
         self._log("Bambu Smart Tuner 已启动。", "ok")
         self._log(f"已加载规则库 {self.rules_path.name}。")
+        self._updates = UpdateController(self, prefs)
 
-    def _build_shell(self, version: str) -> None:
+    def _build_shell(self) -> None:
         root = QWidget()
         outer = QHBoxLayout(root)
         outer.setContentsMargins(0, 0, 0, 0)
@@ -96,13 +98,19 @@ class MainWindow(ProjectWorkflowMixin, ConfigControlsMixin, ResultPanelMixin, Ru
         self.page_title.setObjectName("pageTitle")
         top.addWidget(self.page_title)
         top.addStretch()
-        brand = QLabel("Bambu Smart Tuner")
+        brand = QLabel(APP_NAME)
         brand.setObjectName("brandTitle")
         top.addWidget(brand)
-        if version:
-            version_label = QLabel(f"v{version.lstrip('vV')}")
-            version_label.setObjectName("brandVersion")
-            top.addWidget(version_label)
+        self.btn_version = QPushButton(f"v{APP_VERSION}")
+        self.btn_version.setObjectName("brandVersionBtn")
+        self.btn_version.setToolTip("点击检查主线更新")
+        self.btn_version.clicked.connect(lambda: self.check_for_updates(manual=True))
+        top.addWidget(self.btn_version)
+        self.btn_update_pill = QPushButton()
+        self.btn_update_pill.setObjectName("updatePill")
+        self.btn_update_pill.hide()
+        self.btn_update_pill.clicked.connect(self._open_update_dialog)
+        top.addWidget(self.btn_update_pill)
         body.addWidget(header)
         self.pages = QStackedWidget()
         self.pages.setObjectName("pages")
@@ -120,6 +128,19 @@ class MainWindow(ProjectWorkflowMixin, ConfigControlsMixin, ResultPanelMixin, Ru
         self.nav_rail.donate_requested.connect(self._show_donate)
         for w in (self.lbl_brief, self.table, self.rp_table, self.brief_scroll, self.work_splitter):
             w.installEventFilter(self)
+
+    def check_for_updates(self, manual: bool = False) -> None:
+        self._updates.check(manual)
+
+    def _maybe_auto_check_update(self) -> None:
+        self._updates.maybe_auto_check()
+
+    def _open_update_dialog(self) -> None:
+        self._updates.open_dialog()
+
+    def closeEvent(self, event) -> None:
+        self._updates.stop()
+        super().closeEvent(event)
 
     def _build_work_tab(self) -> QWidget:
         page = QWidget()

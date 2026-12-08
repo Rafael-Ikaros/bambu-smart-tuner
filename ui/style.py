@@ -50,7 +50,7 @@ QFrame#shellHeader { background: $surface; border: none; border-bottom: 1px soli
 QLabel, QCheckBox, QRadioButton, QTabBar { background: transparent; }
 QLabel#pageTitle { font-size: 19px; font-weight: 700; }
 QLabel#brandTitle { font-size: 14px; font-weight: 600; color: $text_secondary; }
-QLabel#brandVersion, QLabel#muted, QLabel#sub { color: $subtle; font-size: 12px; }
+QLabel#muted, QLabel#sub { color: $subtle; font-size: 12px; }
 QLabel#fieldLabel { color: $text_secondary; font-size: 12px; }
 QLabel#panelTitle, QLabel#sectionTitle, QLabel#h2 { color: $text; font-size: 15px; font-weight: 700; }
 QLabel#h1 { font-size: 20px; font-weight: 700; }
@@ -91,6 +91,19 @@ QPushButton#primary:disabled, QPushButton:disabled, QToolButton:disabled {
 }
 QPushButton#modePill { border-radius: 5px; padding: 3px 4px; }
 QPushButton#compact, QToolButton#compact { padding: 2px 7px; min-height: 17px; }
+QPushButton#brandVersionBtn, QPushButton#updatePill {
+    padding: 2px 8px; min-height: 16px; font-size: 12px;
+}
+QPushButton#brandVersionBtn { color: $subtle; border-color: transparent; background: transparent; }
+QPushButton#brandVersionBtn:hover { color: $accent_text; background: $surface_alt; }
+QPushButton#brandVersionBtn:pressed { color: $accent_text; background: $accent_soft; }
+QPushButton#updatePill {
+    color: $accent_text; background: $accent_soft; border-color: $accent_soft;
+    border-radius: 10px; font-weight: 600;
+}
+QPushButton#updatePill:hover { border-color: $accent; }
+QPushButton#updatePill:pressed { color: $on_accent; background: $accent; border-color: $accent; }
+QPushButton#brandVersionBtn:focus, QPushButton#updatePill:focus { border-color: $accent; }
 QToolButton#accordionToggle { border: none; background: transparent; font-weight: 600; padding: 2px; }
 QToolButton#railPage, QToolButton#railTool {
     border: 1px solid transparent; background: transparent; color: $subtle; padding: 2px;
@@ -159,6 +172,17 @@ QTextBrowser, QTextEdit, QPlainTextEdit {
     background: $surface; color: $text; border: 1px solid $border; border-radius: 5px;
     selection-background-color: $accent_soft; selection-color: $accent_text;
 }
+QTextBrowser#updateNotes { padding: 4px 7px; }
+QFrame#updatePackages { background: $surface; border: 1px solid $border; border-radius: 7px; }
+QLabel#updateIntegrity { border-radius: 4px; padding: 3px 7px; font-size: 12px; }
+QLabel#updateIntegrity[integrity="pending"] { color: $subtle; background: $surface_alt; border: 1px solid $border; }
+QLabel#updateIntegrity[integrity="ok"] { color: $ok; background: $ok_bg; border: 1px solid $ok_border; }
+QLabel#updateIntegrity[integrity="error"] { color: $err; background: $err_bg; border: 1px solid $err_border; }
+QProgressBar#updateProgress {
+    color: $text; background: $surface; border: 1px solid $border;
+    border-radius: 5px; min-height: 16px; text-align: center;
+}
+QProgressBar#updateProgress::chunk { background: $accent_soft; border-radius: 4px; }
 QScrollBar:vertical { width: 10px; }
 QScrollBar:horizontal { height: 10px; }
 QScrollBar { background: $surface_alt; margin: 0px; border: none; }

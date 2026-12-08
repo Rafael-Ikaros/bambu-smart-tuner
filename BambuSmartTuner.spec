@@ -44,7 +44,7 @@ if (ASSETS / "app.ico").exists():
 
 # 排除用不到的大模块，明显减小体积
 excludes = [
-    "tkinter", "unittest", "pydoc", "doctest", "email", "http", "xmlrpc",
+    "tkinter", "unittest", "pydoc", "doctest", "xmlrpc",
     "pdb", "test", "lib2to3", "distutils", "setuptools", "pip",
     "PySide6.QtWebEngineCore", "PySide6.QtWebEngineWidgets", "PySide6.QtWebEngineQuick",
     "PySide6.Qt3DCore", "PySide6.Qt3DRender", "PySide6.Qt3DAnimation", "PySide6.Qt3DExtras",
