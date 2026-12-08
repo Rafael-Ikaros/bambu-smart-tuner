@@ -21,6 +21,7 @@ from PySide6.QtWidgets import QApplication, QMessageBox  # noqa: E402
 
 from core import rules_engine, thermal  # noqa: E402
 from core.threemf import ThreeMfProject  # noqa: E402
+from tests._qt import dispose_window  # noqa: E402
 from ui.main_window import MainWindow  # noqa: E402
 
 RULES = str(ROOT / "rules" / "BambuRules.json")
@@ -72,8 +73,13 @@ class _Base(unittest.TestCase):
             raise unittest.SkipTest("样本工程不在本机")
         cls.engine = rules_engine.build_engine(RULES)
 
-    def make_window(self):
+    def new_window(self):
         win = MainWindow(self.engine, rules_path=RULES)
+        self.addCleanup(dispose_window, win)
+        return win
+
+    def make_window(self):
+        win = self.new_window()
         win.resize(1500, 980)
         win.show()
         _app.processEvents()
@@ -81,7 +87,6 @@ class _Base(unittest.TestCase):
         _app.processEvents()
         win.run_optimize(silent=True)
         _app.processEvents()
-        self.addCleanup(win.close)
         return win
 
     def save_to(self, win, name="out.3mf") -> Path:
@@ -150,8 +155,7 @@ class TestValuesSurviveReopen(_Base):
 
 class TestBedFollowsProject(_Base):
     def test_default_is_follow_project(self):
-        win = MainWindow(self.engine, rules_path=RULES)
-        self.addCleanup(win.close)
+        win = self.new_window()
         self.assertIn("跟随工程", win.cmb_bed.itemText(0))
         self.assertFalse(win.cmb_bed.itemData(0))
         self.assertEqual(win._current_bed(), "")
@@ -341,8 +345,7 @@ class TestPlateDowngradeWhenStudioLacksIt(_Base):
             machines=("Bambu Lab P2S",))
 
     def test_downgrades_and_keeps_temp(self):
-        win = MainWindow(self.engine, rules_path=RULES)
-        self.addCleanup(win.close)
+        win = self.new_window()
         win._studio_cache = self._fake_env()
         win.resize(1500, 980)
         win.show()
@@ -356,8 +359,7 @@ class TestPlateDowngradeWhenStudioLacksIt(_Base):
                          "换板后板温应保持工程原值 60°C，而不是纹理板的 70°C")
 
     def test_dropdown_only_lists_known_plates(self):
-        win = MainWindow(self.engine, rules_path=RULES)
-        self.addCleanup(win.close)
+        win = self.new_window()
         win._studio_cache = self._fake_env()
         win.resize(1500, 980)
         win.show()

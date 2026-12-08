@@ -32,6 +32,7 @@ class _UiBase(unittest.TestCase):
     def setUpClass(cls):
         from PySide6.QtWidgets import QApplication, QMessageBox
         from core import rules_engine
+        from tests._qt import dispose_window
         from ui.main_window import MainWindow
 
         cls.app = QApplication.instance() or QApplication([])
@@ -42,6 +43,7 @@ class _UiBase(unittest.TestCase):
 
         cls.engine = rules_engine.build_engine()
         cls.win = MainWindow(cls.engine, rules_path=str(ROOT / "rules" / "BambuRules.json"))
+        cls.addClassCleanup(dispose_window, cls.win)
         cls.win.resize(1440, 960)
         cls.win.show()
         cls.app.processEvents()

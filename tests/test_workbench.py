@@ -12,6 +12,7 @@ from PySide6.QtGui import QColor, QPalette, QTextDocument, QWheelEvent
 from PySide6.QtWidgets import QApplication, QComboBox, QMessageBox, QPushButton
 
 from core import rules_engine, safety
+from tests._qt import dispose_window
 from tests._sample import BUNDLED
 from ui import main_window, preferences, style
 from ui.widgets.no_wheel_combo import NoWheelComboBox
@@ -51,9 +52,7 @@ def workbench(tmp_path, monkeypatch):
 
     yield app, create, temporary_settings
     for window in windows:
-        window.close()
-        window.deleteLater()
-    app.processEvents()
+        dispose_window(window)
     style.apply_theme(app, theme=previous_theme)
     app.setStyleSheet(previous_qss)
     app.setPalette(previous_palette)
