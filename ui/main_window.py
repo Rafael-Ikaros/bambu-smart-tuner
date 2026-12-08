@@ -214,7 +214,10 @@ class MainWindow(ProjectWorkflowMixin, ConfigControlsMixin, ResultPanelMixin, Ru
         if kind == QEvent.Type.Resize:
             if obj is self.work_splitter:
                 self._fit_split()
-            self._col_timer.start()
+                self._col_timer.start()
+            elif (obj in (self.table, self.rp_table, self.brief_scroll)
+                  and event.size().width() != event.oldSize().width()):
+                self._col_timer.start()
         return super().eventFilter(obj, event)
 
     def _on_col_resize(self) -> None:

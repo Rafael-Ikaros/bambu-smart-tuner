@@ -91,6 +91,19 @@ def test_saved_values_and_verification_belong_to_the_loaded_project(workbench, t
     assert not window.btn_slice.isEnabled()
 
 
+def test_conclusion_height_stabilizes_after_layout(workbench):
+    app, create, _ = workbench
+    window = create(load=True)
+    window._set_brief_folded(False)
+    app.processEvents()
+    heights = []
+    for _ in range(4):
+        window._fit_brief()
+        app.processEvents()
+        heights.append(window.lbl_brief.height())
+    assert len(set(heights)) == 1
+
+
 def test_theme_zoom_and_state_persist(workbench):
     app, create, settings = workbench
     window = create(load=True)

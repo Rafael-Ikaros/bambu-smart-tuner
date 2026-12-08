@@ -136,6 +136,9 @@ class ResultPanelMixin(ResultViewsMixin, VerifyPanelMixin):
         cap = max(88, min(186, round(self.height() * 0.18)))
         scroll = self.brief_scroll
         width = scroll.contentsRect().width()
+        # heightForWidth honours the minimum set by the previous setFixedHeight.
+        # Measure the text itself so repeat measurements can shrink as well as grow.
+        self.lbl_brief.setMinimumHeight(0)
         height = self.lbl_brief.heightForWidth(max(1, width)) + 4
         overflow = height > cap
         if overflow:
