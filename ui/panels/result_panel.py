@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import html
 import traceback
+from math import ceil
 
 from PySide6.QtCore import Qt, QTimer
+from PySide6.QtGui import QTextDocument, QTextOption
 from PySide6.QtWidgets import (
-    QDialog, QFrame, QHBoxLayout, QLabel, QPushButton, QScrollArea, QStyle,
+    QDialog, QFrame, QHBoxLayout, QLabel, QPushButton, QScrollArea,
     QTabWidget, QVBoxLayout, QWidget,
 )
 
@@ -29,6 +31,9 @@ class ResultPanelMixin(ResultViewsMixin, VerifyPanelMixin):
     def _build_result_panel(self) -> QWidget:
         panel = QWidget()
         panel.setObjectName("workResult")
+        self._brief_fit_timer = QTimer(panel)
+        self._brief_fit_timer.setSingleShot(True)
+        self._brief_fit_timer.timeout.connect(self._fit_brief)
         layout = QVBoxLayout(panel)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(6)
@@ -56,6 +61,8 @@ class ResultPanelMixin(ResultViewsMixin, VerifyPanelMixin):
 
         self.log_drawer = LogDrawer()
         self.log_view = self.log_drawer.log_view
+        self.log_drawer.counts_changed.connect(self.kpi_bar.set_risk_counts)
+        self.kpi_bar.open_risks.connect(self._open_risk_log)
         layout.addWidget(self.log_drawer)
         return panel
 
@@ -71,7 +78,8 @@ class ResultPanelMixin(ResultViewsMixin, VerifyPanelMixin):
         header.addWidget(title)
         self.lbl_brief_hint = QLabel("")
         self.lbl_brief_hint.setObjectName("muted")
-        header.addWidget(self.lbl_brief_hint, 1)
+        header.addWidget(self.lbl_brief_hint)
+        header.addStretch(1)
         self.btn_brief_zoom = QPushButton("放大查看")
         self.btn_brief_zoom.setObjectName("compact")
         self.btn_brief_zoom.setToolTip("在新窗口中查看完整结论，可缩放字号及复制全文。")
@@ -92,6 +100,8 @@ class ResultPanelMixin(ResultViewsMixin, VerifyPanelMixin):
         self.brief_scroll.setFixedHeight(28)
         self.lbl_brief = QLabel(_EMPTY_BRIEF)
         self.lbl_brief.setObjectName("briefText")
+        self.lbl_brief.setContentsMargins(0, 2, 0, 2)
+        self.lbl_brief.setIndent(0)
         self.lbl_brief.setWordWrap(True)
         self.lbl_brief.setTextFormat(Qt.TextFormat.RichText)
         self.lbl_brief.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
@@ -135,21 +145,51 @@ class ResultPanelMixin(ResultViewsMixin, VerifyPanelMixin):
         # A readable preview still leaves room for the parameter table at short window sizes.
         cap = max(88, min(186, round(self.height() * 0.18)))
         scroll = self.brief_scroll
-        width = scroll.contentsRect().width()
-        # heightForWidth honours the minimum set by the previous setFixedHeight.
-        # Measure the text itself so repeat measurements can shrink as well as grow.
-        self.lbl_brief.setMinimumHeight(0)
-        height = self.lbl_brief.heightForWidth(max(1, width)) + 4
+        width = scroll.maximumViewportSize().width()
+        height, ends = self._brief_line_bounds(width)
         overflow = height > cap
         if overflow:
-            gutter = scroll.style().pixelMetric(QStyle.PixelMetric.PM_ScrollBarExtent, None, scroll)
-            height = self.lbl_brief.heightForWidth(max(1, width - gutter)) + 4
+            gutter = scroll.verticalScrollBar().sizeHint().width()
+            height, ends = self._brief_line_bounds(width - gutter)
         self.lbl_brief.setFixedHeight(height)
-        scroll.setFixedHeight(min(height, cap))
+        scroll.setFixedHeight(max((end for end in ends if end <= cap), default=ends[0])
+                              if overflow and ends else height)
         scroll.setVerticalScrollBarPolicy(
             Qt.ScrollBarPolicy.ScrollBarAsNeeded if overflow else Qt.ScrollBarPolicy.ScrollBarAlwaysOff
         )
         self.lbl_brief_hint.setText("可滚动查看" if overflow else "")
+
+    def _brief_line_bounds(self, width: int) -> tuple[int, list[int]]:
+        # Mirror the rich-text label's document layout to include wrapped lines
+        # and any line height changes from bold text or font fallback.
+        label = self.lbl_brief
+        margins = label.contentsMargins()
+        top_padding = margins.top() + label.margin()
+        vertical_padding = top_padding + margins.bottom() + label.margin()
+        horizontal_padding = margins.left() + margins.right() + 2 * label.margin()
+        doc = QTextDocument()
+        doc.setDocumentMargin(0)
+        doc.setDefaultFont(label.font())
+        option = doc.defaultTextOption()
+        option.setWrapMode(QTextOption.WrapMode.WordWrap)
+        doc.setDefaultTextOption(option)
+        doc.setHtml(label.text())
+        doc.setTextWidth(max(1, width - horizontal_padding))
+        full_height = ceil(doc.size().height()) + vertical_padding
+        ends = []
+        block = doc.begin()
+        while block.isValid():
+            layout = block.layout()
+            for index in range(layout.lineCount()):
+                line = layout.lineAt(index)
+                ends.append(ceil(layout.position().y() + line.y() + line.height())
+                            + top_padding)
+            block = block.next()
+        if ends:
+            # The bottom inset follows the whole document. Adding it to an
+            # interior break can expose the first pixels of the following line.
+            ends[-1] = full_height
+        return full_height, ends
 
     def _toggle_brief_fold(self) -> None:
         self._set_brief_folded(not self.brief_scroll.isHidden())
@@ -183,8 +223,14 @@ class ResultPanelMixin(ResultViewsMixin, VerifyPanelMixin):
     def _update_kpis(self, result=None) -> None:
         if result is None:
             result = self.result
-        warnings = self.det.warnings if self.det is not None else ()
-        self.kpi_bar.set_result(result, warnings)
+        self.kpi_bar.set_result(result, self.original_settings)
+
+    def _open_risk_log(self) -> None:
+        self.log_drawer.set_expanded(True)
+
+    def _start_project_log(self) -> None:
+        self.log_drawer.clear()
+        self.kpi_bar.set_result(None)
 
     def _log(self, text: str, level: str = "info") -> None:
         self.log_drawer.append(text, level)
@@ -194,7 +240,7 @@ class ResultPanelMixin(ResultViewsMixin, VerifyPanelMixin):
         refresh_tree_tones(self.verify_tree)
         self.log_drawer.refresh_theme()
         self._update_result_metrics()
-        QTimer.singleShot(0, self._fit_brief)
+        self._brief_fit_timer.start()
 
     def _update_result_metrics(self) -> None:
         self._fit_row_detail()

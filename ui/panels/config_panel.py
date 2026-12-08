@@ -302,7 +302,7 @@ def _build_actions(window) -> QWidget:
     panel = QFrame()
     panel.setObjectName("configActions")
     layout = QVBoxLayout(panel)
-    layout.setContentsMargins(0, 0, 0, 0)
+    layout.setContentsMargins(0, 8, 0, 0)
     layout.setSpacing(6)
     window.btn_save = _button("保存为 3mf", window.on_save_3mf, "primary")
     layout.addWidget(window.btn_save)

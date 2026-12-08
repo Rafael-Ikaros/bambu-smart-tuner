@@ -6,12 +6,28 @@ from html import escape as html_escape
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor
-from PySide6.QtWidgets import (QGroupBox, QHBoxLayout, QHeaderView, QLabel, QMessageBox,
+from PySide6.QtWidgets import (QFrame, QHBoxLayout, QHeaderView, QLabel, QMessageBox,
                                QPushButton, QSplitter, QTextBrowser, QTreeWidget,
                                QTreeWidgetItem, QVBoxLayout, QWidget)
 
 from core import coverage, schema, scope
 from ui import style
+
+
+def _coverage_card(title: str, body: QWidget) -> QFrame:
+    card = QFrame()
+    card.setObjectName("coverageCard")
+    layout = QVBoxLayout(card)
+    layout.setContentsMargins(12, 12, 12, 12)
+    layout.setSpacing(8)
+    heading = QLabel(title)
+    heading.setObjectName("sectionTitle")
+    heading.setWordWrap(True)
+    heading.setBuddy(body)
+    body.setAccessibleName(title)
+    layout.addWidget(heading)
+    layout.addWidget(body, 1)
+    return card
 
 
 class CoveragePageMixin:
@@ -35,30 +51,28 @@ class CoveragePageMixin:
         split = QSplitter(Qt.Orientation.Horizontal)
         split.setChildrenCollapsible(False)
 
-        left_box = QGroupBox("可调参数（本程序会改 = 切片工艺页）")
-        lv = QVBoxLayout(left_box)
         self.cov_tree = QTreeWidget()
+        self.cov_tree.setObjectName("coverageTree")
         self.cov_tree.setColumnCount(5)
         self.cov_tree.setHeaderLabels(["归属", "分组", "参数", "键名", "工程是否存储"])
         self.cov_tree.setAlternatingRowColors(True)
         self.cov_tree.setUniformRowHeights(True)
         self.cov_tree.setIndentation(12)
         hc = self.cov_tree.header()
+        hc.setStretchLastSection(False)
         hc.setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
         hc.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
         hc.setSectionResizeMode(2, QHeaderView.ResizeMode.Interactive)
-        hc.setSectionResizeMode(3, QHeaderView.ResizeMode.Stretch)
+        hc.setSectionResizeMode(3, QHeaderView.ResizeMode.Interactive)
         hc.setSectionResizeMode(4, QHeaderView.ResizeMode.ResizeToContents)
-        self.cov_tree.setColumnWidth(2, 190)
-        lv.addWidget(self.cov_tree)
-        split.addWidget(left_box)
+        self.cov_tree.setColumnWidth(2, 210)
+        self.cov_tree.setColumnWidth(3, 190)
+        split.addWidget(_coverage_card("可调参数与写入范围", self.cov_tree))
 
-        right_box = QGroupBox("有意不改的参数（附原因）")
-        rv = QVBoxLayout(right_box)
         self.cov_note = QTextBrowser()
+        self.cov_note.setObjectName("coverageNote")
         self.cov_note.setOpenExternalLinks(False)
-        rv.addWidget(self.cov_note)
-        split.addWidget(right_box)
+        split.addWidget(_coverage_card("保留原值的参数及原因", self.cov_note))
 
         split.setStretchFactor(0, 3)
         split.setStretchFactor(1, 2)
@@ -81,6 +95,7 @@ class CoveragePageMixin:
             parent = groups.get(s.group)
             if parent is None:
                 parent = QTreeWidgetItem([s.group_label, "", "", "", ""])
+                parent.setToolTip(0, s.group_label)
                 f = parent.font(0)
                 f.setBold(True)
                 parent.setFont(0, f)
@@ -92,7 +107,8 @@ class CoveragePageMixin:
                 stored = "是" if key in project_keys else "否（只给推荐值）"
             sc = scope.scope_of(key)
             item = QTreeWidgetItem([scope.SCOPE_LABEL.get(sc, sc), s.group_label, s.label, key, stored])
-            item.setToolTip(3, key)
+            for column in range(item.columnCount()):
+                item.setToolTip(column, item.text(column))
             if sc != scope.PROCESS:
                 item.setForeground(0, warning)
                 item.setToolTip(0, scope.SCOPE_NOTE.get(sc, ""))

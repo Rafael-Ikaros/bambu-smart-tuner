@@ -8,7 +8,7 @@ from ui_check_layout import SAMPLE, SIZES, THEMES, loaded_workbench, map_nav, re
 
 from PySide6.QtGui import QFontMetrics
 from PySide6.QtWidgets import (
-    QCheckBox, QComboBox, QLabel, QPushButton, QStyle, QStyleOptionComboBox,
+    QCheckBox, QComboBox, QLabel, QPushButton, QStyle, QStyleOptionButton, QStyleOptionComboBox,
     QTableWidget, QToolButton, QTreeWidget, QWidget,
 )
 
@@ -25,8 +25,13 @@ def _widget_text(widget):
             QStyle.ComplexControl.CC_ComboBox, option,
             QStyle.SubControl.SC_ComboBoxEditField, widget)
         return widget.currentText(), text_area.width()
-    if isinstance(widget, QPushButton):
-        return QPushButton.text(widget), widget.contentsRect().width()
+    if isinstance(widget, (QPushButton, QCheckBox)):
+        option = QStyleOptionButton()
+        widget.initStyleOption(option)
+        element = (QStyle.SubElement.SE_PushButtonContents if isinstance(widget, QPushButton)
+                   else QStyle.SubElement.SE_CheckBoxContents)
+        area = widget.style().subElementRect(element, option, widget)
+        return option.text, area.width()
     return widget.text(), widget.contentsRect().width()
 
 
@@ -127,6 +132,8 @@ def _audit_display(app, win, width, height):
         win.detail_tabs.setCurrentIndex(index)
         settle(app, 90)
         tab = win.detail_tabs.currentWidget()
+        if index == 0:
+            _audit_controls(tab, (win.chk_changed, win.chk_writable, win.lbl_row_detail_hint), findings)
         for table in tab.findChildren(QTreeWidget) + tab.findChildren(QTableWidget):
             if table.isVisible():
                 _audit_table(win, table, findings)
@@ -136,6 +143,11 @@ def _audit_display(app, win, width, height):
     page = win.pages.currentWidget()
     _audit_controls(page, _visible_controls(page), findings)
     _audit_table(win, win.rp_table, findings)
+    map_nav(win, 2)
+    settle(app, 100)
+    page = win.pages.currentWidget()
+    _audit_controls(page, _visible_controls(page), findings)
+    _audit_table(win, win.cov_tree, findings)
     return findings
 
 

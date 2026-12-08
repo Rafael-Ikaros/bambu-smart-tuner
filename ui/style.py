@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import re
+from pathlib import Path
 from string import Template
 
 from PySide6.QtGui import QColor, QFont, QFontDatabase, QPalette
@@ -25,8 +26,8 @@ THEMES = {
         "surface_alt": "#202E40", "surface_elevated": "#263549",
         "border": "#344459", "border_strong": "#516278", "text": "#EDF2FA",
         "text_secondary": "#C0CDDD", "subtle": "#A2B3C7", "disabled": "#8999AE",
-        "accent": "#3B82F6", "accent_hover": "#69A3FF", "accent_soft": "#213B61",
-        "accent_text": "#9BC2FF", "on_accent": "#071427",
+        "accent": "#2563EB", "accent_hover": "#3B82F6", "accent_soft": "#213B61",
+        "accent_text": "#9BC2FF", "on_accent": "#FFFFFF",
         "ok": "#72DFAD", "ok_bg": "#193A33", "ok_border": "#366753",
         "warn": "#F3CF83", "warn_bg": "#3A3021", "warn_border": "#685637",
         "err": "#FFACB5", "err_bg": "#41272F", "err_border": "#784451",
@@ -63,6 +64,7 @@ QLabel#pill, QLabel#changeBadge { background: $accent_soft; color: $accent_text;
 QFrame#configPanel, QWidget#configPanel, QWidget#configBody { background: $surface; }
 QFrame#configPanel { border: none; border-right: 1px solid $border; }
 QFrame#configActions { background: $surface; border: none; border-top: 1px solid $border; }
+QFrame#configActions QPushButton#soft { padding: 4px 6px; }
 QFrame#projectDropZone { background: $surface_alt; border: 1px solid $border; border-radius: 7px; }
 QFrame#projectDropZone[loaded="false"] { background: $accent_soft; border: 1px dashed $accent; }
 QFrame#projectDropZone[dragging="true"] { background: $accent_soft; border: 2px solid $accent; }
@@ -116,6 +118,22 @@ QComboBox QAbstractItemView, QMenu {
 QMenu::item { padding: 4px 16px; }
 QMenu::item:selected { background: $accent_soft; color: $accent_text; }
 QCheckBox, QRadioButton { spacing: 5px; }
+QCheckBox::indicator {
+    width: 15px; height: 15px; border: 1px solid $border_strong;
+    border-radius: 3px; background: $surface;
+}
+QCheckBox::indicator:unchecked:hover, QCheckBox::indicator:unchecked:focus {
+    border-color: $accent; background: $accent_soft;
+}
+QCheckBox::indicator:checked {
+    background: $accent; border-color: $accent; image: url("$checkmark");
+}
+QCheckBox::indicator:checked:hover, QCheckBox::indicator:checked:focus {
+    border-color: $accent_text; background: $accent_hover;
+}
+QCheckBox:disabled { color: $disabled; }
+QCheckBox::indicator:unchecked:disabled { border-color: $border; background: $surface_alt; }
+QCheckBox::indicator:checked:disabled { border-color: $disabled; background: $disabled; }
 QToolTip { background: $surface_elevated; color: $text; padding: 4px 7px; border: 1px solid $border_strong; }
 
 QTabWidget::pane { background: $surface; border: 1px solid $border; top: -1px; }
@@ -151,7 +169,13 @@ QScrollBar::add-page, QScrollBar::sub-page { background: transparent; }
 QStatusBar { background: $bg; color: $subtle; font-size: 11px; }
 QStatusBar::item { border: none; }
 QSplitter::handle { background: $border; }
-QFrame#kpiCard, QFrame#briefBox, QFrame#logDrawer { background: $surface; border: 1px solid $border; border-radius: 7px; }
+QFrame#kpiCard, QPushButton#kpiRiskCard, QFrame#briefBox, QFrame#logDrawer, QFrame#coverageCard {
+    background: $surface; border: 1px solid $border; border-radius: 7px;
+}
+QPushButton#kpiRiskCard { padding: 0px; }
+QPushButton#kpiRiskCard:hover { border-color: $border_strong; background: $surface_alt; }
+QPushButton#kpiRiskCard:focus { border-color: $accent; }
+QTreeWidget#coverageTree, QTextBrowser#coverageNote { border: none; }
 QLabel#kpiTitle { font-size: 12px; color: $subtle; }
 QLabel#kpiSummary { font-size: 14px; font-weight: 700; color: $text; }
 QLabel#kpiValue, QLabel#kpiRisk { font-size: 17px; font-weight: 700; color: $text; }
@@ -181,7 +205,8 @@ def apply_theme(app: QApplication, zoom: float = 1.0, theme: str = "light") -> N
     theme = theme if theme in THEMES else "light"
     zoom = max(0.8, min(1.6, float(zoom)))
     colors = tokens(theme)
-    sheet = scaled_qss(_SHEET.substitute(colors), zoom)
+    checkmark = Path(__file__).resolve().parents[1] / "assets" / "checkbox-check.svg"
+    sheet = scaled_qss(_SHEET.substitute(colors, checkmark=checkmark.as_posix()), zoom)
     if (app.property("uiTheme") == theme and app.property("uiZoom") == zoom
             and app.styleSheet() == sheet):
         return

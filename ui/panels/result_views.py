@@ -2,7 +2,7 @@
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
-    QAbstractItemView, QApplication, QCheckBox, QGroupBox, QHBoxLayout, QHeaderView,
+    QAbstractItemView, QApplication, QCheckBox, QFrame, QHBoxLayout, QHeaderView,
     QLabel, QLineEdit, QMenu, QPlainTextEdit, QPushButton, QSizePolicy, QTreeWidget,
     QTreeWidgetItem, QVBoxLayout, QWidget,
 )
@@ -14,9 +14,7 @@ from ui.widgets.tree_tones import set_tone
 
 class ResultViewsMixin:
     def _build_diagnostic_views(self) -> None:
-        self.obj_box = QGroupBox("按对象判定形状，按最保守者合并")
-        ov = QVBoxLayout(self.obj_box)
-        ov.setContentsMargins(8, 4, 8, 8)
+        self.obj_box, ov = self._diagnostic_view("按对象判定形状，按最保守者合并")
         self.obj_tree = QTreeWidget()
         self.obj_tree.setColumnCount(5)
         self.obj_tree.setHeaderLabels(["对象", "尺寸 / 体积", "形状原型", "判定依据", "会怎么调"])
@@ -37,9 +35,7 @@ class ResultViewsMixin:
         ov.addWidget(self.obj_tree)
 
         # 按模型实测尺寸推导：每条都是「实测值 ÷ 公式 = 结论」，可复核
-        self.deriv_box = QGroupBox("根据模型实测尺寸推导")
-        dv = QVBoxLayout(self.deriv_box)
-        dv.setContentsMargins(8, 4, 8, 8)
+        self.deriv_box, dv = self._diagnostic_view("根据模型实测尺寸推导")
         self.deriv_tree = QTreeWidget()
         self.deriv_tree.setColumnCount(4)
         self.deriv_tree.setHeaderLabels(["指标", "实测", "公式", "结论"])
@@ -57,25 +53,38 @@ class ResultViewsMixin:
         dv.addWidget(self.deriv_tree)
 
         # 真机同步清单（喷嘴 / 流量 / 机器上限 / 板面，全部来自工程，只读）
-        self.hw_box = QGroupBox("工程机器信息（只读）")
-        hv = QVBoxLayout(self.hw_box)
-        hv.setContentsMargins(8, 4, 8, 8)
+        self.hw_box, hv = self._diagnostic_view("工程机器信息（只读）")
         self.lbl_hw = QLabel("尚未加载工程")
         self.lbl_hw.setObjectName("muted")
         self.lbl_hw.setWordWrap(True)
         hv.addWidget(self.lbl_hw)
         hv.addStretch(1)
 
+    @staticmethod
+    def _diagnostic_view(title: str) -> tuple[QFrame, QVBoxLayout]:
+        panel = QFrame()
+        layout = QVBoxLayout(panel)
+        layout.setContentsMargins(8, 8, 8, 8)
+        heading = QLabel(title)
+        heading.setObjectName("sectionTitle")
+        heading.setWordWrap(True)
+        layout.addWidget(heading)
+        return panel, layout
+
     def _build_parameter_view(self) -> QWidget:
         left = QWidget()
         lv = QVBoxLayout(left)
-        lv.setContentsMargins(0, 0, 0, 0)
+        lv.setContentsMargins(8, 8, 8, 8)
         lv.setSpacing(6)
 
         filt = QHBoxLayout()
         self.chk_changed = QCheckBox("只看改动项")
         self.chk_changed.setChecked(True)
         self.chk_changed.stateChanged.connect(lambda *_: self._fill_table())
+        self.chk_writable = QCheckBox("只看会写入")
+        self.chk_writable.setChecked(True)
+        self.chk_writable.setToolTip("取消勾选即可查看未写入的参数推荐")
+        self.chk_writable.stateChanged.connect(lambda *_: self._fill_table())
         self.cmb_scope = NoWheelComboBox()
         self.cmb_scope.addItem("全部归属", "")
         self.cmb_scope.addItem("切片工艺", scope.PROCESS)
@@ -86,9 +95,11 @@ class ResultViewsMixin:
         self.ed_search.setPlaceholderText("搜索参数…")
         self.ed_search.setAccessibleName("搜索参数")
         self.ed_search.setToolTip("搜索参数名、键名、分组名或 Studio 位置")
+        self.ed_search.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
         self.ed_search.textChanged.connect(lambda *_: self._fill_table())
         self.ed_search.setClearButtonEnabled(True)
         filt.addWidget(self.chk_changed)
+        filt.addWidget(self.chk_writable)
         filt.addWidget(self.cmb_scope)
         filt.addWidget(self.ed_search, 1)
         self.lbl_rowinfo = QLabel("0 行")
@@ -145,6 +156,10 @@ class ResultViewsMixin:
         self.lbl_row_detail.setLineWrapMode(QPlainTextEdit.LineWrapMode.WidgetWidth)
         self.lbl_row_detail.hide()
         detail_bar.addWidget(self.lbl_row_detail, 1)
+        self.lbl_row_detail_hint = QLabel("选中参数查看完整位置与依据，双击放大。")
+        self.lbl_row_detail_hint.setObjectName("muted")
+        self.lbl_row_detail_hint.setWordWrap(True)
+        detail_bar.addWidget(self.lbl_row_detail_hint, 1)
         lv.addLayout(detail_bar)
         return left
 
@@ -164,21 +179,29 @@ class ResultViewsMixin:
         self.lbl_row_detail.setPlainText(self._row_detail_text(cur) if has_detail else "")
         self.btn_row_detail.setEnabled(has_detail)
         self.btn_row_detail.setVisible(has_detail)
-        self._set_row_details_open(self.btn_row_detail.isChecked())
+        self.lbl_row_detail_hint.setVisible(not has_detail)
+        self.btn_row_detail.setChecked(has_detail)
+        self._set_row_details_open(has_detail)
 
     def _fill_table(self) -> None:
         self.table.clear()
         res = self.result
         if not res:
             self.lbl_rowinfo.setText("0 行")
+            self.lbl_rowinfo.setToolTip("")
             return
         only_changed = self.chk_changed.isChecked()
+        only_writable = self.chk_writable.isChecked()
         kw = self.ed_search.text().strip().lower()
         scope_filter = self.cmb_scope.currentData()
         groups: dict[str, QTreeWidgetItem] = {}
+        writes_per_group: dict[str, int] = {}
         shown = 0
         for row in res.rows:
+            writes = row.key in res.write_values
             if only_changed and not row.changed:
+                continue
+            if only_writable and not writes:
                 continue
             spot = studio_ui.info(row.key, fallback_label=row.label, group=row.group)
             # 搜索不只认参数名/键名：分组名（「支撑」「热床与风速」）和 Studio 位置
@@ -198,16 +221,13 @@ class ResultViewsMixin:
                 f = parent.font(0)
                 f.setBold(True)
                 parent.setFont(0, f)
-                parent.setFirstColumnSpanned(True)
                 set_tone(parent, 0, "text")
-                self.table.addTopLevelItem(parent)
                 groups[row.group] = parent
-            if row.changed:
-                write = "是" if row.will_write else "否"
-                reason = row.reason or ("目标机型/耗材下该参数不该动" if not row.will_write else "")
-            else:
-                write = ""
-                reason = ""
+                writes_per_group[row.group] = 0
+            write = "是" if writes else "否" if row.changed else ""
+            reason = row.reason if row.changed else ""
+            if write == "否" and not reason:
+                reason = "目标机型/耗材下该参数不该动"
             item = QTreeWidgetItem([row.label, spot.short_path,
                                      scope.SCOPE_LABEL.get(row.scope, row.scope),
                                      row.old_display, row.new_display, write, reason])
@@ -217,7 +237,7 @@ class ResultViewsMixin:
                 f = item.font(4)
                 f.setBold(True)
                 item.setFont(4, f)
-                if not row.will_write:
+                if not writes:
                     set_tone(item, 5, "warn")
                     item.setToolTip(5, row.skip_reason or "工程文件里没有这个键，只给推荐值")
             else:
@@ -233,10 +253,17 @@ class ResultViewsMixin:
             item.setToolTip(1, "\n".join(tip))
             if reason:
                 item.setToolTip(6, reason)
-            parent.addChild(item)
+            if writes:
+                parent.insertChild(writes_per_group[row.group], item)
+                writes_per_group[row.group] += 1
+            else:
+                parent.addChild(item)
             shown += 1
-        for i in range(self.table.topLevelItemCount()):
-            self.table.topLevelItem(i).setExpanded(True)
+        for group in sorted(groups, key=lambda name: not writes_per_group[name]):
+            parent = groups[group]
+            self.table.addTopLevelItem(parent)
+            parent.setFirstColumnSpanned(True)
+            parent.setExpanded(True)
         self._autosize_columns()
         total = len(res.rows)
         self.lbl_rowinfo.setText(
@@ -282,13 +309,14 @@ class ResultViewsMixin:
         cols = [item.text(i) for i in range(self.table.columnCount())]
         key = str(item.data(0, Qt.ItemDataRole.UserRole) or "")
         spot = studio_ui.info(key, fallback_label=cols[0])
-        lines = [f"参数：{cols[0]}",
-                 f"键名：{key}",
-                 f"Studio 位置：{spot.path}"]
+        lines = [f"Studio 位置：{spot.path}"]
+        if cols[6]:
+            lines.append(f"调整依据：{cols[6]}")
         if spot.search_hint:
             lines.append(f"在 Studio 搜索框里输入：{spot.search_hint}")
         else:
             lines.append("Studio 界面上没有这个开关（只能改文件）")
+        lines.extend((f"参数：{cols[0]}", f"键名：{key}"))
         lines.append(f"归属：{cols[2]}")
         lines.append(f"原始值：{cols[3]}")
         lines.append(f"优化后：{cols[4]}")
@@ -298,9 +326,6 @@ class ResultViewsMixin:
             tip = item.toolTip(5)
             if tip:
                 lines.append(f"不写入的原因：{tip}")
-        if cols[6]:
-            lines.append("")
-            lines.append(f"调整依据：{cols[6]}")
         return "\n".join(lines)
 
     def _on_table_double_click(self, item: QTreeWidgetItem, _col: int) -> None:

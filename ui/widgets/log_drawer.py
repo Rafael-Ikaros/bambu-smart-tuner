@@ -2,7 +2,7 @@
 
 from datetime import datetime
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QColor, QFontDatabase, QGuiApplication, QTextCharFormat, QTextCursor
 from PySide6.QtWidgets import (
     QFrame, QHBoxLayout, QLabel, QPushButton, QSizePolicy, QTextEdit, QVBoxLayout,
@@ -24,6 +24,8 @@ class _LogPreview(QLabel):
 
 
 class LogDrawer(QFrame):
+    counts_changed = Signal(int, int)
+
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setObjectName("logDrawer")
@@ -97,6 +99,8 @@ class LogDrawer(QFrame):
         self.log_view.setTextCursor(cursor)
         self.log_view.ensureCursorVisible()
         self._refresh_header()
+        if level in ("warn", "err"):
+            self.counts_changed.emit(self.warning_count, self.error_count)
 
     @staticmethod
     def _insert_entry(cursor, entry, tokens) -> None:
@@ -132,6 +136,7 @@ class LogDrawer(QFrame):
         self.warning_count = self.error_count = 0
         self.log_view.clear()
         self._refresh_header()
+        self.counts_changed.emit(0, 0)
 
     def _refresh_header(self) -> None:
         self.warning_badge.setText(f"⚠ 警告 {self.warning_count}")

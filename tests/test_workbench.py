@@ -9,7 +9,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 import pytest
 from PySide6.QtCore import QPoint, QPointF, QRect, QSettings, Qt
 from PySide6.QtGui import QColor, QPalette, QTextDocument, QWheelEvent
-from PySide6.QtWidgets import QApplication, QComboBox, QMessageBox, QPushButton
+from PySide6.QtWidgets import QApplication, QComboBox, QMessageBox, QPushButton, QStyle, QStyleOptionButton
 
 from core import rules_engine, safety
 from tests._qt import dispose_window
@@ -67,6 +67,31 @@ def _as_plain_text(html):
     document = QTextDocument()
     document.setHtml(html)
     return document.toPlainText()
+
+
+def test_checkbox_renders_a_tick_and_an_unchecked_outline_in_both_themes(workbench):
+    app, create, _ = workbench
+    window = create()
+    check = window.chk_writable
+    for theme in ("light", "dark"):
+        window._set_theme(theme)
+        colors = style.tokens(theme)
+        for checked in (True, False):
+            check.setChecked(checked)
+            app.processEvents()
+            option = QStyleOptionButton()
+            check.initStyleOption(option)
+            rect = check.style().subElementRect(QStyle.SubElement.SE_CheckBoxIndicator, option, check)
+            image = check.grab(rect).toImage()
+            pixels = {image.pixelColor(x, y).name().upper()
+                      for y in range(image.height()) for x in range(image.width())}
+            if checked:
+                inner = {image.pixelColor(x, y).name().upper()
+                         for y in range(image.height() // 4, 3 * image.height() // 4)
+                         for x in range(image.width() // 4, 3 * image.width() // 4)}
+                assert colors["accent"] in inner and colors["on_accent"] in inner
+            else:
+                assert colors["border_strong"] in pixels and colors["surface"] in pixels
 
 
 def test_saved_values_and_verification_belong_to_the_loaded_project(workbench, tmp_path, monkeypatch):

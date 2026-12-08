@@ -35,6 +35,7 @@ datas = [
     # Studio 参数位置对照表（「改了我找不到」用）
     (str(ROOT / "data" / "studio_ui.json"), "data"),
     (str(ASSETS / "app.png"), "assets"),
+    (str(ASSETS / "checkbox-check.svg"), "assets"),
     # 投喂作者的收款码
     (str(ASSETS / "donate.png"), "assets"),
 ]

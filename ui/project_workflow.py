@@ -74,6 +74,7 @@ class ProjectWorkflowMixin:
             QMessageBox.critical(self, "加载失败", f"{type(exc).__name__}: {exc}")
             return
 
+        self._start_project_log()
         self._hotend_touched = False
         self._bed_keep_temp_value = None
         self.project = proj
