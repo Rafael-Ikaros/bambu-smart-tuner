@@ -26,8 +26,12 @@ WizardStyle=modern
 Source: "..\dist\BambuSmartTuner\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "install_mode.txt"; DestDir: "{app}"; Flags: ignoreversion
 
+[Tasks]
+Name: "desktopicon"; Description: "创建桌面快捷方式"; GroupDescription: "{cm:AdditionalIcons}"
+
 [Icons]
 Name: "{autoprograms}\Bambu Smart Tuner"; Filename: "{app}\BambuSmartTuner.exe"
+Name: "{autodesktop}\Bambu Smart Tuner"; Filename: "{app}\BambuSmartTuner.exe"; Tasks: desktopicon
 
 [Code]
 function PrepareToInstall(var NeedsRestart: Boolean): String;
